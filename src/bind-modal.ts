@@ -29,6 +29,7 @@ import { resolveOutputGeneratorResponse } from './template-output-generators';
 import { exportCurrentDocumentPdfWithTemplateBytes, runNextPdfTemplateImportLlmStep } from './pdf-export/action';
 import { changeEncryptedComponentKeyInDocument, decryptComponentInDocument, encryptComponentInDocument } from './encrypted-components';
 import { showTransientNotice } from './transient-notice';
+import { bindCssVisualEditor } from './editor/components/css-editor/css-editor';
 import type { ComponentDefinition } from './types';
 
 const loadDbTableRuntime = () => import('./plugins/db-table');
@@ -39,6 +40,7 @@ export function bindModal(app: HTMLElement): void {
     return;
   }
   bindReusableDefinitionHistory(modalRoot);
+  bindCssVisualEditor(modalRoot);
 
   modalRoot.addEventListener('mousedown', (event) => {
     if (event.button !== 0 || !(event.target instanceof Element)) return;

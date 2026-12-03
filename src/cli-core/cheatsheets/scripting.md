@@ -34,7 +34,7 @@ doc.enable_undo()
 
 Component handles expose `handle.set_sort_value(key, value)` and `handle.set_group_value(key, value)`. These update matching source annotations in text and table cells, return the number replaced, and mark the document for key synchronization. The owning reusable list item must define that key in `sortValueDefs` or `groupValueDefs`. Pass the visible label for an enum; do not write derived key caches directly.
 
-Checked libraries are opt-in through `pluginConfig.libraries`: `random`, `re`, `datetime`, `zoneinfo`, and `tzlocal`. The `datetime` library follows CPython, including time zones; `zoneinfo` provides IANA zones and `tzlocal` provides the viewer's zone:
+Checked libraries are opt-in through `pluginConfig.libraries`: `random`, `re`, `datetime`, `zoneinfo`, `tzlocal`, and `hashlib`. The `datetime` library follows CPython, including time zones; `zoneinfo` provides IANA zones and `tzlocal` provides the viewer's zone:
 
 ```python
 from datetime import datetime, timedelta, timezone
@@ -45,6 +45,8 @@ viewer_time = datetime.fromisoformat("2026-07-21T18:00:00Z").astimezone(get_loca
 ```
 
 The older `doc.time` helpers are deprecated aliases; use `datetime` instead.
+
+`hashlib` provides `md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`, and `new(name, data)`. Hash objects support `update()`, `digest()`, `hexdigest()`, and `copy()`, and take bytes, so encode text first: `hashlib.sha256("text".encode()).hexdigest()`.
 
 Use tool help for exact `doc.tool` call shapes:
 

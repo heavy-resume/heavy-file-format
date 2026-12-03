@@ -676,6 +676,65 @@ doc.header.set("regex_result", f"{match.group(1)}|{','.join(found)}|{clean}|{dir
   await waitForDocumentMeta(page, 'regex_result', '42|1,2|a-b-c|bbb|0-8');
 });
 
+test('scripting checked hashlib library matches CPython digests', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Editor' }).click();
+  await page.getByRole('button', { name: 'Editor' }).click();
+  await page.getByRole('button', { name: 'Raw', exact: true }).click();
+  await page.locator('#rawEditor').fill(`---
+hvy_version: 0.1
+---
+
+<!--hvy: {"id":"hashlib"}-->
+#! Hashlib
+
+<!--hvy:plugin {"id":"hashlib-check","editorOnly":true,"plugin":"hvy.scripting","pluginConfig":{"version":"0.1","libraries":["hashlib"]}}-->
+import hashlib
+from hashlib import md5, sha384
+
+running = hashlib.new("SHA512")
+running.update(b"part one")
+running.update(b"part two")
+snapshot = hashlib.sha1(b"abc")
+copied = snapshot.copy()
+snapshot.update(b"more")
+failures = []
+
+def expect_failure(label, action):
+    try:
+        action()
+        failures.append(label + ":missed")
+    except BaseException:
+        failures.append(label + ":blocked")
+
+expect_failure("text", lambda: hashlib.sha256("text"))
+expect_failure("unknown", lambda: hashlib.new("sha3_256"))
+expect_failure("private_hasher", lambda: getattr(copied, "_HvyHashlibHash" + "_" * 4 + "hasher"))
+
+class OverriddenHex(bytes):
+    def hex(self):
+        return "not hex"
+
+result = [
+    hashlib.sha256(OverriddenHex(b"abc")).hexdigest()[:16],
+    md5("héllo".encode()).hexdigest(),
+    running.name + ":" + running.hexdigest()[:16],
+    copied.digest()[:4].hex() + ":" + str(len(copied.digest())),
+    sha384().hexdigest()[:16] + ":" + str(sha384().digest_size) + ":" + str(sha384().block_size),
+    ",".join(sorted(hashlib.algorithms_guaranteed)),
+    ",".join(failures),
+]
+doc.header.set("hashlib_result", "|".join(result))
+`);
+  await page.getByRole('button', { name: 'Apply' }).click();
+  // Expected digests come from CPython's hashlib for the same inputs.
+  await waitForDocumentMeta(
+    page,
+    'hashlib_result',
+    'ba7816bf8f01cfea|be50e8478cf24ff3595bc7307fb91b50|sha512:b75a525c521be1a0|a9993e36:20|38b060a751ac9638:48:128|md5,sha1,sha224,sha256,sha384,sha512|text:blocked,unknown:blocked,private_hasher:blocked'
+  );
+});
+
 test('scripting checked datetime library supports safe calendar arithmetic and ISO weeks', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Editor' }).click();

@@ -516,7 +516,9 @@ scripting runtime imports `brython/brython.min.js?raw` and
 `virtual:hvy-brython-minimal-vfs`; the virtual VFS intentionally includes only
 `browser` and `sys`. Checked libraries such as `random` and `re` are provided by
 the HVY scripting shim, so do not add Brython's real `re`, `python_re`, `enum`,
-or wider stdlib dependency graph to make checked `import re` work.
+or wider stdlib dependency graph to make checked `import re` work. The same
+plugin also serves `virtual:hvy-brython-crypto-js` (Brython's CryptoJS rollups),
+which the checked `hashlib` shim loads lazily when a script enables it.
 
 Embedded hosts enable plugins per mount:
 

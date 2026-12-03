@@ -7,6 +7,7 @@ import {
   type ScriptingLibraryName,
 } from './python-program';
 import { createScriptingRegexBridge, type HvyScriptingRegexBridge } from './regex-bridge';
+import { loadScriptingHashlibBridge, type HvyScriptingHashlibBridge } from './hashlib-bridge';
 import { cleanScriptingErrorDetail, summarizeScriptingError } from './script-error-text';
 import { checkScriptSourcePolicy } from './script-source-policy';
 import { createScriptingRuntime, type ScriptingDbApi, type ScriptingFormApi, type ScriptingRuntime } from './runtime';
@@ -72,6 +73,8 @@ interface HvyScriptingGlobal {
   results: Record<string, unknown>;
   callbacks: Record<string, () => void>;
   regex: HvyScriptingRegexBridge;
+  /** Set once a program enabling the checked `hashlib` library first runs. */
+  hashlib?: HvyScriptingHashlibBridge;
   sourcePolicyError(source: string): string | null;
   valueKind(value: unknown): HvyScriptingValueKind;
   traceFilenames: Record<string, string>;
@@ -373,8 +376,13 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
     };
   }
 
+  const requestedLibraries = options.libraries ?? [];
+  const libraries = SCRIPTING_LIBRARY_OPTIONS.filter((name) => requestedLibraries.includes(name));
   try {
     await loadBrython();
+    if (libraries.includes('hashlib')) {
+      getScriptingGlobal().hashlib ??= await loadScriptingHashlibBridge();
+    }
   } catch (error) {
     return {
       ok: false,
@@ -554,8 +562,6 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
   }));
   const runtimeId = `r${++runtimeCounter}`;
   const scripting = getScriptingGlobal();
-  const requestedLibraries = options.libraries ?? [];
-  const libraries = SCRIPTING_LIBRARY_OPTIONS.filter((name) => requestedLibraries.includes(name));
   const sanitizedSource = stripPythonImports(options.source, libraries);
   scripting.runtimes[runtimeId] = runtime;
   scripting.sources[runtimeId] = wrapPythonSourceInFunction(sanitizedSource);

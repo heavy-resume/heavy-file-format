@@ -430,7 +430,7 @@ registerHvyCliPluginCommands({
     'Asynchronous plugin APIs, including network-backed calls, require an authorized power script.',
     'doc.cli.run(command) runs one synchronous virtual CLI command and returns stdout; use doc.db for SQL.',
     'doc.json.parse(response), doc.json.parse_array(response), and doc.json.parse_object(response) extract structured JSON from LLM responses, including fenced JSON or wrapper prose.',
-    'pluginConfig.libraries may enable checked random, re, datetime, zoneinfo, and tzlocal libraries. datetime follows CPython, including timezone-aware values; zoneinfo provides IANA zones and tzlocal provides the viewer zone.',
+    'pluginConfig.libraries may enable checked random, re, datetime, zoneinfo, tzlocal, and hashlib libraries. datetime follows CPython, including timezone-aware values; zoneinfo provides IANA zones and tzlocal provides the viewer zone; hashlib provides md5 and the sha1/sha2 digests over bytes.',
     'Read the current client time with datetime, for example datetime.now(timezone.utc).isoformat() or datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z"). The older doc.time helpers are deprecated aliases.',
     'doc.form exists only while running form plugin scripts. Use form plugin help for doc.form methods.',
     'doc.rerender() flushes pending rendering work, but scripts usually do not need it because the host rerenders after the script finishes.',

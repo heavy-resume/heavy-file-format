@@ -91,6 +91,14 @@ export function cameraIcon(): string {
   </svg>`;
 }
 
+export function cameraFlipIcon(): string {
+  return `<svg class="hvy-ui-icon hvy-ui-icon-camera-flip" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <path d="M9 5l1.5-2h3L15 5h3.5A2.5 2.5 0 0 1 21 7.5v9A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5v-9A2.5 2.5 0 0 1 5.5 5H9Z" />
+    <path d="M15.5 11a3.5 3.5 0 0 0-6.2-1.6M8.5 13a3.5 3.5 0 0 0 6.2 1.6" />
+    <path d="M9.2 7.8v1.8H11M14.8 16.2v-1.8H13" />
+  </svg>`;
+}
+
 export function refreshIcon(): string {
   return `<svg class="hvy-ui-icon hvy-ui-icon-refresh" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
     <path d="M20 6v5h-5M4 18v-5h5" />

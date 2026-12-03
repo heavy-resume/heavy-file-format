@@ -675,6 +675,10 @@
   object-fit: contain;
 }
 
+.hvy-document .image-camera-video[data-camera-facing="user"] {
+  transform: scaleX(-1);
+}
+
 .hvy-document .image-camera-status {
   min-height: 1.2rem;
   margin: 0;
@@ -685,6 +689,32 @@
   justify-content: end;
   gap: 0.5rem;
   flex-wrap: wrap;
+}
+
+.hvy-document .image-camera-actions .image-camera-flip-button {
+  gap: 0.42rem;
+  margin-inline-end: auto;
+}
+
+.hvy-document .image-camera-actions .image-camera-flip-button[hidden] {
+  display: none;
+}
+
+.hvy-document .image-camera-actions .image-camera-flip-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.hvy-document .image-camera-flip-button .hvy-ui-icon {
+  width: 1.05rem;
+  height: 1.05rem;
+  transition: transform 220ms ease;
+}
+
+.hvy-document .image-camera-flip-button:not(:disabled):hover .hvy-ui-icon,
+.hvy-document .image-camera-flip-button:not(:disabled):focus-visible .hvy-ui-icon {
+  transform: rotate(180deg);
 }
 
 .hvy-document .image-camera-capture-button {

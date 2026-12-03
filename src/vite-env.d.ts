@@ -10,6 +10,13 @@ declare module 'virtual:hvy-brython-plugin-vfs' {
   export default pythonLibraryVfsByName;
 }
 
+declare module 'virtual:hvy-brython-crypto-js' {
+  import type { CryptoJsHasherFactories } from './plugins/scripting/hashlib-bridge';
+
+  const hasherFactories: CryptoJsHasherFactories;
+  export default hasherFactories;
+}
+
 declare module 'virtual:hvy-built-in-plugins' {
   import type { HvyPlugin } from './plugins/types';
 

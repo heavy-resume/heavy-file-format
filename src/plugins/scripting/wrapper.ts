@@ -432,7 +432,7 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
   let renderCycleExecution = cycleExecution;
   let initialExecutionActive = true;
   let initialFlushActive = true;
-  let initialHookRun: Promise<unknown> | null = null;
+  let initialHookRun = null as Promise<unknown> | null;
   let hasPluginCallbacks = false;
   let callbackResourcesActive = true;
   let disposedCallbackReason: HvyDisposedCallbackReason | null = null;

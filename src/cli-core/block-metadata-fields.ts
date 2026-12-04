@@ -26,7 +26,7 @@ const commonBlockFields = [
 
 const componentBlockFields: Partial<Record<BuiltinComponentName, readonly (keyof BlockSchema)[]>> = {
   'container': ['containerTitle', 'containerExpanded', 'containerCollapsedPreviewRem', 'noSave'],
-  'expandable': ['expandableAlwaysShowStub', 'expandableExpanded', 'expandablePresentation', 'expandableStubCss', 'expandableContentCss', 'expandableStubDescription', 'expandableContentDescription'],
+  'expandable': ['expandableAlwaysShowStub', 'expandableExpanded', 'expandablePresentation', 'expandableStubCss', 'expandableContentCss', 'expandableStubDescription', 'expandableContentDescription', 'expandableContentTitle'],
   'component-list': ['componentListComponent', 'componentListItemLabel', 'componentListDefaultSortKey', 'componentListDefaultSortDirection', 'componentListDefaultGroupKey', 'componentListGroupsExpanded', 'componentListGroupCollapsedPreviewRem'],
   'grid': ['gridColumns', 'gridStackWidth'],
   'xref-card': ['xrefTarget', 'xrefTargetTagFilter'],

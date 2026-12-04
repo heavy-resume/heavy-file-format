@@ -212,7 +212,8 @@
   font-weight: 700;
 }
 
-.hvy-document .expandable-pane-css-field textarea {
+.hvy-document .expandable-pane-css-field textarea,
+.hvy-document .expandable-pane-css-field input[type="text"] {
   min-width: 0;
   width: 100%;
   border: 1px solid var(--hvy-border-input);
@@ -637,7 +638,39 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 2.6rem 1.25rem 1.25rem;
+  padding: 0.25rem 1.25rem 1.25rem;
+}
+
+/* The header sits outside the scrolling body so content never passes under the close control. */
+.hvy-document .expandable-modal-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  min-height: 3rem;
+  padding: 0.55rem 0.55rem 0.35rem 1.25rem;
+}
+
+.hvy-document .expandable-modal-header.has-title {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--hvy-border);
+  padding-bottom: 0.55rem;
+  margin-bottom: 0.5rem;
+}
+
+.hvy-document .expandable-modal-title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--hvy-text);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 
 .hvy-document .expandable-modal-close,
@@ -653,10 +686,7 @@
 }
 
 .hvy-document .expandable-modal-close {
-  position: absolute;
-  top: 0.55rem;
-  right: 0.55rem;
-  z-index: 1;
+  flex: none;
   width: 1.9rem;
   height: 1.9rem;
   padding: 0;

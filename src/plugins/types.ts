@@ -310,6 +310,11 @@ export interface HvyPluginScriptingCapability {
 
 export type HvyPluginHookChangeReason = 'load' | 'edit' | 'raw-edit' | 'ai-edit' | 'plugin-edit' | 'script-edit' | 'unknown';
 
+export interface HvyDocumentHookSettledInfo {
+  /** False when an external edit arrived during this run and a follow-up hook pass is queued. */
+  settledCleanly: boolean;
+}
+
 export interface HvyDocumentHookContext {
   document: VisualDocument;
   view: 'editor' | 'viewer' | 'ai';
@@ -322,7 +327,7 @@ export interface HvyDocumentHookContext {
   /** The document's text when this hook run was scheduled, for detecting changes without serializing again. */
   serializedDocument: string;
   /** Called with the document's text once every hook in this run has finished, if it is still the current document. */
-  onSettled(listener: (serializedDocument: string) => void): void;
+  onSettled(listener: (serializedDocument: string, info: HvyDocumentHookSettledInfo) => void): void;
   refreshPlugins(pluginId?: string): void;
   requestRerender(): void;
   isCurrentDocument(): boolean;

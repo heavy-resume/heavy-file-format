@@ -474,7 +474,7 @@ hvy_version: 0.1
    <!--hvy:text {}-->
     Stub
 
-  <!--hvy:expandable:content {"css":"margin-top: 0.5rem;","description":"Detailed body"}-->
+  <!--hvy:expandable:content {"css":"margin-top: 0.5rem;","description":"Detailed body","title":"Fake detail title"}-->
 
    <!--hvy:text {}-->
     Content
@@ -487,6 +487,7 @@ hvy_version: 0.1
   expect(block.schema.expandableStubDescription).toBe('Collapsed summary row');
   expect(block.schema.expandableContentCss).toBe('margin-top: 0.5rem;');
   expect(block.schema.expandableContentDescription).toBe('Detailed body');
+  expect(block.schema.expandableContentTitle).toBe('Fake detail title');
 });
 
 test('deserializes uncontained section metadata', () => {

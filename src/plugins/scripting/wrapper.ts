@@ -318,6 +318,8 @@ export interface RunUserScriptOptions {
   renderOnMutation?: boolean;
   /** True when a trusted user event started this run; see beginScriptCycleExecution. */
   startedByUser?: boolean;
+  /** True when this script run is executing as part of an active document hook. */
+  fromDocumentHook?: boolean;
   form?: ScriptingFormApi;
   exportRuleRecorder?: HvyPdfExportRuleRecorder;
   injectedGlobals?: Record<string, unknown>;
@@ -429,6 +431,8 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
   }
   let renderCycleExecution = cycleExecution;
   let initialExecutionActive = true;
+  let initialFlushActive = true;
+  let initialHookRun: Promise<unknown> | null = null;
   let hasPluginCallbacks = false;
   let callbackResourcesActive = true;
   let disposedCallbackReason: HvyDisposedCallbackReason | null = null;
@@ -554,7 +558,15 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
         noteScriptHistoryChange();
         notifyDocumentMayHaveChanged(`script:${options.changeReason ?? 'run'}`, 'script', { authoritative: true });
         // The mutation render waits for these hooks, so scripts they rerun share it.
-        return runPluginDocumentHooks('script-edit', { hostRendersAfter: rendersAfter, serializedDocument });
+        const hookRun = runPluginDocumentHooks('script-edit', {
+          hostRendersAfter: rendersAfter,
+          serializedDocument,
+          fromDocumentHook: options.fromDocumentHook === true && initialFlushActive,
+        });
+        if (initialFlushActive) {
+          initialHookRun = hookRun;
+        }
+        return hookRun;
       });
     },
     beforeMutationRender: () => renderCycleExecution?.beforeMutationRender(),
@@ -573,8 +585,9 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
   scripting.errors[runtimeId] = null;
   scripting.results[runtimeId] = undefined;
 
+  let result: ScriptingRunResult;
   try {
-    return await new Promise((resolve) => {
+    result = await new Promise<ScriptingRunResult>((resolve) => {
       scripting.callbacks[runtimeId] = () => {
         initialExecutionActive = false;
         lastExecutionEndedAt = performance.now();
@@ -633,6 +646,7 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
         if (dbMutated) {
           runtime.doc.rerender();
         }
+        initialFlushActive = false;
         // A caller that renders after this run covers only the run itself.
         // Callbacks that fire later (plugin results, timers) render their own edits.
         runtime.setRenderOnMutation(true);
@@ -666,4 +680,8 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
   } finally {
     cycleExecution?.complete();
   }
+  if (initialHookRun && !options.fromDocumentHook) {
+    await initialHookRun.catch(() => undefined);
+  }
+  return result;
 }

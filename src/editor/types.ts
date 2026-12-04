@@ -121,6 +121,7 @@ export interface ExpandableBlockSchema extends BaseBlockSchema {
   expandablePresentation: ExpandablePresentation;
   expandableContentCss: string;
   expandableContentDescription: string;
+  expandableContentTitle: string;
   expandableContentBlocks: ExpandablePart;
 }
 
@@ -261,6 +262,7 @@ interface RuntimeSchemaFieldAccess {
   expandablePresentation: ExpandablePresentation;
   expandableContentCss: string;
   expandableContentDescription: string;
+  expandableContentTitle: string;
   expandableContentBlocks: ExpandablePart;
   tableColumns: string[];
   tableColumnProperties: TableColumnPropertiesMap;

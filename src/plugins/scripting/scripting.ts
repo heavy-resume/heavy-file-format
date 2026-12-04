@@ -516,6 +516,7 @@ async function runDocumentScriptingHooksForView(ctx: HvyDocumentHookContext): Pr
       maxLines: target.maxLines,
       changeReason: ctx.changeReason,
       renderOnMutation: !ctx.hostRendersAfter,
+      fromDocumentHook: true,
       libraries: target.libraries,
       databaseChanges,
       stateRuntime: hookRuntime,
@@ -550,12 +551,18 @@ async function runDocumentScriptingHooksForView(ctx: HvyDocumentHookContext): Pr
     storeScriptingResult(ctx.document, target.sectionKey, target.blockId, result, target.source);
   }
   if (ctx.isCurrentDocument()) {
-    ctx.onSettled((serializedDocument) => {
+    const tracksUpdatedComponents = runnableTargets.some((target) => target.source.includes('get_updated_components'));
+    ctx.onSettled((serializedDocument, { settledCleanly }) => {
+      if (!settledCleanly) {
+        scriptedState.snapshot = previousState ? previousState.snapshot : ctx.serializedDocument;
+        scriptedState.componentFingerprints = previousState ? previousState.componentFingerprints : null;
+        return;
+      }
       scriptedState.snapshot = serializedDocument;
+      scriptedState.componentFingerprints = tracksUpdatedComponents
+        ? captureScriptingComponentFingerprints(ctx.document)
+        : null;
     });
-    scriptedState.componentFingerprints = runnableTargets.some((target) => target.source.includes('get_updated_components'))
-      ? captureScriptingComponentFingerprints(ctx.document)
-      : null;
     scriptedState.databaseRevision = databaseChanges.revision;
   }
   ctx.refreshPlugins(SCRIPTING_PLUGIN_ID);

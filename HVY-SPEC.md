@@ -498,6 +498,8 @@ An expandable provides the `expandable-close` placeholder to text components in 
 - Reader operations that reveal many expandables at once, such as filtering a document, MAY expand the content inline instead.
 - Surfaces that cannot present an overlay, such as print output or authoring surfaces, SHOULD render the expandable as `"inline"`.
 
+The content pane MAY carry a `title`, a plain-text string naming the content. When a reader presents the content pane as an overlay, it SHOULD show the title in a non-scrolling header alongside the overlay's close control and SHOULD use it as the overlay's accessible name. Readers MUST NOT render the title when the content is presented inline. Unlike `description`, which is authoring and AI guidance, the title is reader-visible content.
+
 Expandable blocks can be emitted with specialized directives so their stub and expanded content remain normal Markdown blocks:
 
 ```markdown
@@ -662,7 +664,7 @@ Rules:
 - The payload MUST be valid JSON object.
 - The directive applies to the immediately following content block.
 - `hvy:expandable` starts an expandable block. Its payload is the expandable block schema, with `component:"expandable"` implied.
-- `hvy:expandable:stub` and `hvy:expandable:content` are slot markers. Their payload may be empty or include only pane metadata such as `css` and `description`.
+- `hvy:expandable:stub` and `hvy:expandable:content` are slot markers. Their payload may be empty or include only pane metadata: `css` and `description` on either slot, and `title` on `hvy:expandable:content`.
 - The child block for an expandable slot is declared one indentation level deeper as its own directive.
 - Multiple `hvy:expandable:stub` or `hvy:expandable:content` directives can be used for a single expandable block.
 - Each `expandable` block MUST include at least one content child. The stub slot MAY be empty when the expandable is intended to use its content as the collapsed preview. Missing content is malformed.
@@ -705,7 +707,7 @@ Component-owned fields are:
 - `grid`: `gridColumns`, `gridStackWidth`, `gridItems`
 - `plugin`: `plugin`, `pluginConfig`
 - `xref-card`: `xrefTarget`, `xrefTargetTagFilter`
-- `expandable`: `expandableAlwaysShowStub`, `expandableExpanded`, `expandablePresentation`, `expandableStubCss`, `expandableStubDescription`, `expandableStubBlocks`, `expandableContentCss`, `expandableContentDescription`, `expandableContentBlocks`
+- `expandable`: `expandableAlwaysShowStub`, `expandableExpanded`, `expandablePresentation`, `expandableStubCss`, `expandableStubDescription`, `expandableStubBlocks`, `expandableContentCss`, `expandableContentDescription`, `expandableContentTitle`, `expandableContentBlocks`
 - `table`: `tableColumns`, `tableColumnProperties`, `tableShowHeader`, `tableRows`
 - `image`: `imageFile`, `imageAlt`, `caption`, `allowDocumentImageReuse`
 - `carousel`: `carouselImages`, `allowDocumentImageReuse`, `carouselDurationMs`, `carouselPauseOnHover`, `carouselShowControls`, `carouselShowIndicators`, `carouselShowFrame`
@@ -833,7 +835,7 @@ Search, descriptions, embeddings, and other content indexes MUST operate on the 
 
 Static tables do not have intrinsic row expansion, row click behavior, or row-attached detail blocks in HVY v0.1. Use an enclosing `expandable` when the table should reveal additional information.
 
-For inline HVY serialization, stub-pane and content-pane CSS/description metadata belong on the slot markers themselves:
+For inline HVY serialization, stub-pane and content-pane CSS/description/title metadata belong on the slot markers themselves:
 
 ```markdown
 <!--hvy:expandable {"css":"margin: 0.5rem 0;"}-->
@@ -843,13 +845,13 @@ For inline HVY serialization, stub-pane and content-pane CSS/description metadat
   <!--hvy:text {}-->
    Stub content
 
- <!--hvy:expandable:content {"css":"padding: 0.5rem;","description":"Detailed body"}-->
+ <!--hvy:expandable:content {"css":"padding: 0.5rem;","description":"Detailed body","title":"Fake detail title"}-->
 
   <!--hvy:text {}-->
    Expanded content
 ```
 
-In the in-memory/schema form used by `component_defs`, these pane-level styles and descriptions are stored as `expandableStubCss`, `expandableContentCss`, `expandableStubDescription`, and `expandableContentDescription`. The expandable block's own `css` and `description` still apply to the outer expandable component wrapper.
+In the in-memory/schema form used by `component_defs`, these pane-level styles and descriptions are stored as `expandableStubCss`, `expandableContentCss`, `expandableStubDescription`, `expandableContentDescription`, and `expandableContentTitle`. The expandable block's own `css` and `description` still apply to the outer expandable component wrapper.
 
 Serialized block objects SHOULD contain document data only. Editor-only UI state, such as whether a schema editor is open for a block, MUST NOT be emitted.
 

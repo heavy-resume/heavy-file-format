@@ -44,11 +44,16 @@ export function renderExpandableModal(section: VisualSection, block: VisualBlock
     omitTextPlaceholderNames: [EXPANDABLE_CHEVRON_PLACEHOLDER.name],
   });
   const paneStyle = helpers.escapeAttr(sanitizeInlineCss(block.schema.expandableContentCss));
-  const label = helpers.escapeAttr(block.schema.expandableContentDescription.trim() || 'Expanded content');
+  const title = block.schema.expandableContentTitle.trim();
+  const label = helpers.escapeAttr(title || block.schema.expandableContentDescription.trim() || 'Expanded content');
+  const titleHtml = title ? `<h2 class="expandable-modal-title">${helpers.escapeHtml(title)}</h2>` : '';
   return `<div class="expandable-modal-root" data-expandable-modal-key="${helpers.escapeAttr(getModalKey(section.key, block.id))}">
     <div class="expandable-modal-backdrop" data-reader-action="${CLOSE_ACTION}"></div>
     <div class="expandable-modal-panel" role="dialog" aria-modal="true" aria-label="${label}" tabindex="-1">
-      <button type="button" class="expandable-modal-close" data-reader-action="${CLOSE_ACTION}" aria-label="Close">${closeIcon()}</button>
+      <div class="expandable-modal-header${title ? ' has-title' : ''}">
+        ${titleHtml}
+        <button type="button" class="expandable-modal-close" data-reader-action="${CLOSE_ACTION}" aria-label="Close">${closeIcon()}</button>
+      </div>
       <div class="expandable-modal-body">
         <div class="expand-content" style="${paneStyle}">${contentHtml}</div>
       </div>

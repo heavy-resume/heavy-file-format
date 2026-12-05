@@ -561,7 +561,8 @@ function parseBlocks(
         );
         const part: 0 | 1 = rawParts[0] === 'stub' ? 0 : 1;
         const keys = Object.keys(parsed);
-        const slotMetadataOnly = keys.every((key) => key === 'lock' || key === 'css' || key === 'description');
+        const slotMetadataKeys = part === 0 ? ['lock', 'css', 'description'] : ['lock', 'css', 'description', 'title'];
+        const slotMetadataOnly = keys.every((key) => slotMetadataKeys.includes(key));
         if (!slotMetadataOnly) {
           return;
         }
@@ -573,6 +574,7 @@ function parseBlocks(
         } else {
           parent.schema.expandableContentCss = slotCss;
           parent.schema.expandableContentDescription = slotDescription;
+          parent.schema.expandableContentTitle = typeof parsed.title === 'string' ? parsed.title : '';
         }
         frames.push({
           kind: 'slot-expandable',
@@ -924,8 +926,8 @@ function cleanComponentDefSchema(schema: JsonObject, stripRootComponent = false,
   const result = serializeBlockSchema(parsed, { omitComponent: stripRootComponent }, typeMeta);
   const baseComponent = resolveBaseComponentFromMeta(parsed.component, documentMeta);
   if (baseComponent === 'expandable') {
-    addCleanExpandablePart(result, 'expandableStubBlocks', parsed.expandableStubBlocks, parsed.expandableStubCss, parsed.expandableStubDescription, documentMeta);
-    addCleanExpandablePart(result, 'expandableContentBlocks', parsed.expandableContentBlocks, parsed.expandableContentCss, parsed.expandableContentDescription, documentMeta);
+    addCleanExpandablePart(result, 'expandableStubBlocks', parsed.expandableStubBlocks, { css: parsed.expandableStubCss, description: parsed.expandableStubDescription }, documentMeta);
+    addCleanExpandablePart(result, 'expandableContentBlocks', parsed.expandableContentBlocks, { css: parsed.expandableContentCss, description: parsed.expandableContentDescription, title: parsed.expandableContentTitle }, documentMeta);
   }
   return result;
 }
@@ -934,24 +936,21 @@ function addCleanExpandablePart(
   result: JsonObject,
   key: 'expandableStubBlocks' | 'expandableContentBlocks',
   part: BlockSchema['expandableStubBlocks'],
-  css: string,
-  description: string,
+  metadata: Record<string, string>,
   documentMeta: JsonObject | null
 ): void {
   const children = part.children.map((block) => cleanComponentDefBlock(block as unknown as JsonObject, documentMeta));
-  if (children.length === 0 && part.lock !== true && css.trim().length === 0 && description.trim().length === 0) {
+  const filledMetadata = Object.entries(metadata).filter(([, value]) => value.trim().length > 0);
+  if (children.length === 0 && part.lock !== true && filledMetadata.length === 0) {
     return;
   }
   const cleanPart: JsonObject = { children };
   if (part.lock === true) {
     cleanPart.lock = true;
   }
-  if (css.trim().length > 0) {
-    cleanPart.css = css;
-  }
-  if (description.trim().length > 0) {
-    cleanPart.description = description;
-  }
+  filledMetadata.forEach(([name, value]) => {
+    cleanPart[name] = value;
+  });
   result[key] = cleanPart;
 }
 
@@ -1786,6 +1785,10 @@ function buildExpandablePartPayload(expandableBlock: VisualBlock, part: 0 | 1): 
   }
   if (description.trim().length > 0) {
     payload.description = description;
+  }
+  const title = part === 1 ? expandableBlock.schema.expandableContentTitle ?? '' : '';
+  if (title.trim().length > 0) {
+    payload.title = title;
   }
   return payload;
 }

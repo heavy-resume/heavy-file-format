@@ -39,7 +39,7 @@ test.each([
   await executeHvyCliCommand(document, session, `hvy insert -1 text ${path}/expandable-stub --id fake-stub`);
   await executeHvyCliCommand(document, session, `hvy insert -1 text ${path}/expandable-content --id fake-content`);
 
-  expect((await executeHvyCliCommand(document, session, `echo '{"id":"${path.split('/').pop()}","expandableAlwaysShowStub":false,"expandableExpanded":true,"expandableStubCss":"padding: 1rem;","expandableContentCss":"padding: 2rem;","expandableStubDescription":"Fake stub","expandableContentDescription":"Fake content"}' > ${path}/${component}.json`)).output).toContain(': written');
+  expect((await executeHvyCliCommand(document, session, `echo '{"id":"${path.split('/').pop()}","expandableAlwaysShowStub":false,"expandableExpanded":true,"expandableStubCss":"padding: 1rem;","expandableContentCss":"padding: 2rem;","expandableStubDescription":"Fake stub","expandableContentDescription":"Fake content","expandableContentTitle":"Fake title"}' > ${path}/${component}.json`)).output).toContain(': written');
 
   const expectedResult = {
     expandableAlwaysShowStub: false,
@@ -48,6 +48,7 @@ test.each([
     expandableContentCss: 'padding: 2rem;',
     expandableStubDescription: 'Fake stub',
     expandableContentDescription: 'Fake content',
+    expandableContentTitle: 'Fake title',
   };
   expect(JSON.parse((await executeHvyCliCommand(document, session, `cat ${path}/${component}.json`)).output)).toMatchObject(expectedResult);
   expect((await executeHvyCliCommand(document, session, `hvy preview ${path}`)).output).toContain('"expandableAlwaysShowStub":false');
@@ -65,6 +66,7 @@ test.each([
     expandableContentCss: '',
     expandableStubDescription: '',
     expandableContentDescription: '',
+    expandableContentTitle: '',
   });
   expect((await executeHvyCliCommand(document, session, `ls ${path}/expandable-stub`)).output).toContain('fake-stub');
   expect((await executeHvyCliCommand(document, session, `ls ${path}/expandable-content`)).output).toContain('fake-content');

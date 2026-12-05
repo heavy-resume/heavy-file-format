@@ -276,6 +276,7 @@ export function applyBlockSchemaJson(
     if (typeof value.expandableContentCss === 'string') schema.expandableContentCss = value.expandableContentCss;
     if (typeof value.expandableStubDescription === 'string') schema.expandableStubDescription = value.expandableStubDescription;
     if (typeof value.expandableContentDescription === 'string') schema.expandableContentDescription = value.expandableContentDescription;
+    if (typeof value.expandableContentTitle === 'string') schema.expandableContentTitle = value.expandableContentTitle;
   }
 }
 

@@ -18,6 +18,7 @@ import { normalizeTextCaption, renderTextCaptionHtml } from '../../../caption';
 import { addImageIntrinsicDimensions, getImageIntrinsicDimensions } from '../../../image-intrinsic-dimensions';
 
 export { mergeImagePresetCss } from './image-preset-css';
+export { openImageCameraCapture } from './image-camera-capture';
 
 type HostImageUrlResolution =
   | { status: 'pending'; promise: Promise<string | null> }
@@ -39,19 +40,6 @@ const imageAttachmentPickerStates = new WeakMap<HTMLElement, { expanded: boolean
 const IMAGE_ATTACHMENT_PICKER_ROWS = 2;
 export const IMAGE_ATTACHMENT_ACCEPT = 'image/png,image/jpeg,image/webp,image/svg+xml,image/avif,image/bmp,image/x-icon';
 const IMAGE_SIZE_PRESETS = ['small', 'medium', 'large', 'fit-width', 'fit-height'] as const;
-
-type LegacyCameraNavigator = Navigator & {
-  getUserMedia?: (
-    constraints: MediaStreamConstraints,
-    successCallback: (stream: MediaStream) => void,
-    errorCallback: (error: unknown) => void,
-  ) => void;
-  webkitGetUserMedia?: (
-    constraints: MediaStreamConstraints,
-    successCallback: (stream: MediaStream) => void,
-    errorCallback: (error: unknown) => void,
-  ) => void;
-};
 
 export function getImageBlobUrl(filename: string): string | null {
   if (!filename) {
@@ -621,133 +609,6 @@ async function hydrateImageAttachmentPickerPreview(
   missing.dataset.hvyAttachmentResolution = 'failed';
   missing.textContent = 'Resolution failed';
   image.replaceWith(missing);
-}
-
-export function openImageCameraCapture(app: HTMLElement, options: {
-  title: string;
-  filenamePrefix: string;
-  onCapture: (file: File) => void | Promise<void>;
-}): void {
-  closeImageCameraCapture();
-  const modal = document.createElement('div');
-  modal.className = 'modal-root image-camera-modal-root';
-  modal.innerHTML = `
-    <div class="modal-overlay" data-camera-close="true"></div>
-    <section class="modal-panel image-camera-modal" role="dialog" aria-modal="true" aria-label="${escapeModalAttr(options.title)}">
-      <div class="image-camera-header">
-        <h3>${escapeModalHtml(options.title)}</h3>
-        <button type="button" class="ghost image-camera-close" data-camera-close="true">Close</button>
-      </div>
-      <video class="image-camera-video" autoplay playsinline muted></video>
-      <div class="image-camera-status muted" data-camera-status>Starting camera...</div>
-      <div class="image-camera-actions">
-        <button type="button" class="image-camera-capture-button" data-camera-capture disabled>${cameraIcon()}<span>Capture</span></button>
-        <button type="button" class="ghost" data-camera-close="true">Cancel</button>
-      </div>
-    </section>
-  `;
-  app.appendChild(modal);
-
-  const video = modal.querySelector<HTMLVideoElement>('.image-camera-video');
-  const status = modal.querySelector<HTMLElement>('[data-camera-status]');
-  const captureButton = modal.querySelector<HTMLButtonElement>('[data-camera-capture]');
-  let stream: MediaStream | null = null;
-
-  const close = () => {
-    stream?.getTracks().forEach((track) => track.stop());
-    modal.remove();
-  };
-
-  modal.addEventListener('click', (event) => {
-    const target = event.target as HTMLElement | null;
-    if (target?.closest('[data-camera-close="true"]')) {
-      close();
-    }
-  });
-
-  captureButton?.addEventListener('click', () => {
-    if (!video || !video.videoWidth || !video.videoHeight) return;
-    captureButton.disabled = true;
-    if (status) status.textContent = 'Capturing image...';
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      if (status) status.textContent = 'Could not capture image.';
-      captureButton.disabled = false;
-      return;
-    }
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        if (status) status.textContent = 'Could not capture image.';
-        captureButton.disabled = false;
-        return;
-      }
-      const file = new File([blob], `${options.filenamePrefix}-${formatCameraTimestamp(new Date())}.jpg`, { type: 'image/jpeg' });
-      void Promise.resolve(options.onCapture(file))
-        .then(close)
-        .catch((error) => {
-          console.error('Camera capture failed', error);
-          if (status) status.textContent = `Could not add captured image: ${error instanceof Error ? error.message : String(error)}`;
-          if (captureButton.isConnected) {
-            captureButton.disabled = false;
-          }
-        });
-    }, 'image/jpeg', 0.9);
-  });
-
-  if (!video) {
-    if (status) status.textContent = 'Camera is unavailable in this browser.';
-    return;
-  }
-
-  const cameraRequest = requestCameraStream({ video: { facingMode: { ideal: 'environment' } }, audio: false });
-  if (!cameraRequest) {
-    if (status) status.textContent = 'Camera is unavailable in this browser.';
-    return;
-  }
-
-  void cameraRequest
-    .then((cameraStream) => {
-      stream = cameraStream;
-      video.srcObject = cameraStream;
-      if (captureButton) captureButton.disabled = false;
-      if (status) status.textContent = 'Camera ready.';
-    })
-    .catch(() => {
-      if (status) status.textContent = 'Camera permission was denied or unavailable.';
-    });
-}
-
-function requestCameraStream(constraints: MediaStreamConstraints): Promise<MediaStream> | null {
-  if (navigator.mediaDevices?.getUserMedia) {
-    return navigator.mediaDevices.getUserMedia(constraints);
-  }
-  const legacyNavigator = navigator as LegacyCameraNavigator;
-  const getUserMedia = legacyNavigator.getUserMedia || legacyNavigator.webkitGetUserMedia;
-  if (!getUserMedia) {
-    return null;
-  }
-  return new Promise((resolve, reject) => {
-    getUserMedia.call(navigator, constraints, resolve, reject);
-  });
-}
-
-function closeImageCameraCapture(): void {
-  document.querySelectorAll<HTMLElement>('.image-camera-modal-root').forEach((modal) => {
-    modal.querySelectorAll<HTMLVideoElement>('video').forEach((video) => {
-      const stream = video.srcObject instanceof MediaStream ? video.srcObject : null;
-      stream?.getTracks().forEach((track) => track.stop());
-    });
-    modal.remove();
-  });
-}
-
-function formatCameraTimestamp(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
 }
 
 function escapeModalHtml(value: string): string {

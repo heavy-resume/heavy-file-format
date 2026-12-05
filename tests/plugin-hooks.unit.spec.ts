@@ -190,14 +190,135 @@ test('database changes recorded by another source while a hook is in flight run 
 
   // A network-backed plugin receives its response and writes rows while the hook is still awaiting.
   recordDatabaseTablesChanged(state.document, ['fake_rows']);
-  const midRunPass = await Promise.race([
-    runPluginDocumentHooks('unknown'),
+  const midRunPass = runPluginDocumentHooks('unknown');
+  const midRunState = await Promise.race([
+    midRunPass,
     Promise.resolve('still pending'),
   ]);
   finishInFlightScript();
   await loadPass;
-  await runPluginDocumentHooks('unknown');
+  const followUpResult = await midRunPass;
 
-  expect(midRunPass).toEqual({ ran: false, documentChanged: false });
+  expect(midRunState).toBe('still pending');
+  expect(followUpResult).toEqual({ ran: true, documentChanged: false });
   expect(expectedResult).toEqual(['load started', 'load finished', 'change']);
+});
+
+test('external document edit during an awaiting documentChange hook triggers a follow-up hook pass', async () => {
+  const observedRuns: Array<{ reason: string; title: string }> = [];
+  const settledFlags: boolean[] = [];
+  let finishFirstChange: () => void = () => undefined;
+  setHostPlugins([
+    createHookPlugin('async-change-plugin', {
+      documentLoad: { run: () => undefined },
+      documentChange: {
+        run: async (ctx) => {
+          ctx.onSettled((_text, info) => { settledFlags.push(info.settledCleanly); });
+          observedRuns.push({ reason: ctx.changeReason, title: ctx.document.sections[0]?.title ?? '' });
+          if (observedRuns.length === 1) {
+            await new Promise<void>((resolve) => { finishFirstChange = resolve; });
+          }
+        },
+      },
+    }),
+  ]);
+  bootstrap();
+  await runPluginDocumentHooks('load');
+
+  const section = state.document.sections[0];
+  if (!section) throw new Error('Expected section');
+  section.title = 'Edit A';
+  const firstRun = runPluginDocumentHooks('script-edit');
+  await Promise.resolve();
+
+  section.title = 'Edit B';
+  const secondRun = runPluginDocumentHooks('script-edit');
+  finishFirstChange();
+
+  await firstRun;
+  const secondResult = await secondRun;
+
+  expect(secondResult).toEqual({ ran: true, documentChanged: false });
+  expect(observedRuns).toEqual([
+    { reason: 'script-edit', title: 'Edit A' },
+    { reason: 'script-edit', title: 'Edit B' },
+  ]);
+  expect(settledFlags).toEqual([false, true]);
+});
+
+test('multiple external edits during an in-flight hook run coalesce into one follow-up pass', async () => {
+  const observedRuns: Array<{ reason: string; title: string }> = [];
+  let finishLoad: () => void = () => undefined;
+  setHostPlugins([
+    createHookPlugin('coalesce-plugin', {
+      documentLoad: {
+        run: async () => {
+          await new Promise<void>((resolve) => { finishLoad = resolve; });
+        },
+      },
+      documentChange: {
+        run: (ctx) => {
+          observedRuns.push({ reason: ctx.changeReason, title: ctx.document.sections[0]?.title ?? '' });
+        },
+      },
+    }),
+  ]);
+  bootstrap();
+  const loadPass = runPluginDocumentHooks('load');
+  await Promise.resolve();
+
+  const section = state.document.sections[0];
+  if (!section) throw new Error('Expected section');
+  section.title = 'First external edit';
+  const firstExternal = runPluginDocumentHooks('script-edit');
+  section.title = 'Second external edit';
+  const secondExternal = runPluginDocumentHooks('unknown');
+  finishLoad();
+
+  await loadPass;
+  const [firstResult, secondResult] = await Promise.all([firstExternal, secondExternal]);
+
+  expect(firstResult).toEqual({ ran: true, documentChanged: false });
+  expect(secondResult).toEqual({ ran: true, documentChanged: false });
+  expect(observedRuns).toEqual([
+    { reason: 'script-edit', title: 'Second external edit' },
+  ]);
+});
+
+test('hook-owned async edits skip as nested without canceling a queued external follow-up', async () => {
+  const observedRuns: string[] = [];
+  let finishLoad: () => void = () => undefined;
+  setHostPlugins([
+    createHookPlugin('mixed-edits-plugin', {
+      documentLoad: {
+        run: async () => {
+          observedRuns.push('load');
+          await new Promise<void>((resolve) => { finishLoad = resolve; });
+          const section = state.document.sections[0];
+          if (!section) throw new Error('Expected section');
+          section.title = 'Hook own edit';
+          await runPluginDocumentHooks('script-edit', { fromDocumentHook: true });
+        },
+      },
+      documentChange: {
+        run: (ctx) => {
+          observedRuns.push(`change:${ctx.changeReason}`);
+        },
+      },
+    }),
+  ]);
+  bootstrap();
+  const loadPass = runPluginDocumentHooks('load');
+  await Promise.resolve();
+
+  const section = state.document.sections[0];
+  if (!section) throw new Error('Expected section');
+  section.title = 'External edit';
+  const externalPass = runPluginDocumentHooks('script-edit');
+  finishLoad();
+
+  await loadPass;
+  await externalPass;
+
+  expect(observedRuns).toEqual(['load', 'change:script-edit']);
 });

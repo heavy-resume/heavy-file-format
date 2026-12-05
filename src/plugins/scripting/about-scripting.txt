@@ -9,10 +9,11 @@ Use the checked datetime library for the current client time, for example dateti
 Use print(...) to write debugging notes to the script run log.
 Imports, network access, and direct DOM/window access are restricted by the scripting sandbox.
 Python's getattr, hasattr, setattr, and delattr builtins are available for public attributes; private scripting-runtime attributes are restricted.
-Checked script libraries in pluginConfig.libraries are imported before the script runs; this reference client supports random, re, datetime, zoneinfo, and tzlocal.
+Checked script libraries in pluginConfig.libraries are imported before the script runs; this reference client supports random, re, datetime, zoneinfo, tzlocal, and hashlib.
 The checked random library exposes random, shuffle, choice, randrange, randint, uniform, sample, and choices; it does not expose random state, byte generation, cryptographic helpers, or specialized probability distributions.
 Installed plugins may expose synchronous methods through doc.plugins.call(plugin_id, method, args). Callback functions may be nested in args and may be invoked later by the plugin; delayed callbacks retain this script's limits and error reporting. A callback shares its script's step budget until none of that script's code has run for 3 seconds, then its next call starts with a full budget.
 The checked datetime library exposes date, datetime, timedelta, timezone, and UTC with CPython semantics, including now(), timestamps, ISO parsing with offsets, strptime/strftime with %z and %Z, aware arithmetic and comparisons, astimezone(), weekday(), and isocalendar().
 The checked zoneinfo library provides ZoneInfo(key) for IANA zones with per-instant daylight-saving offsets, and tzlocal provides get_localzone() and get_localzone_name() for the viewer's zone.
+The checked hashlib library provides md5, sha1, sha224, sha256, sha384, sha512, new(name, data), algorithms_guaranteed, and algorithms_available; hash objects take bytes and support update(), digest(), hexdigest(), and copy().
 pluginConfig.maxSteps controls the runtime step budget and defaults to 100000.
 Use form plugin scripts when the script is specifically attached to form state or submit behavior.

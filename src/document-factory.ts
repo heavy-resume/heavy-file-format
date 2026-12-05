@@ -89,6 +89,7 @@ export function defaultBlockSchema(component = 'text', baseComponent: BuiltinCom
         expandablePresentation: 'inline',
         expandableContentCss: '',
         expandableContentDescription: '',
+        expandableContentTitle: '',
         expandableContentBlocks: { lock: false, children: [] },
       } as unknown as BlockSchema;
     case 'table':
@@ -473,6 +474,10 @@ export function schemaFromUnknown(value: unknown, seen = new WeakSet<object>(), 
       typeof candidate.expandableContentDescription === 'string'
         ? candidate.expandableContentDescription
         : readExpandablePartDescription(candidate.expandableContentBlocks) || schema.expandableContentDescription;
+    schema.expandableContentTitle =
+      typeof candidate.expandableContentTitle === 'string'
+        ? candidate.expandableContentTitle
+        : readExpandablePartString(candidate.expandableContentBlocks, 'title') || schema.expandableContentTitle;
     schema.expandableContentBlocks = parseExpandablePart(candidate.expandableContentBlocks, seen, documentMeta);
   }
   if (schema.kind === 'table') {

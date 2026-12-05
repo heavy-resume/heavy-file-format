@@ -113,6 +113,18 @@ export const renderExpandableEditor: ComponentEditorRenderer = (sectionKey, bloc
     block.id,
     helpers,
     `<label class="expandable-pane-css-field">
+      <span>Modal title</span>
+      <input
+        type="text"
+        data-section-key="${helpers.escapeAttr(sectionKey)}"
+        data-block-id="${helpers.escapeAttr(block.id)}"
+        data-field="block-expandable-content-title"
+        placeholder="Shown in the modal header"
+        value="${helpers.escapeAttr(block.schema.expandableContentTitle)}"
+        ${disabledAttr}
+      />
+    </label>
+    <label class="expandable-pane-css-field">
       <span class="description-label-with-action">Description${
         block.schema.expandableContentDescription.trim()
           ? ''

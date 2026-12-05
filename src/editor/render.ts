@@ -20,6 +20,8 @@ import { renderXrefCardEditor } from './components/xref-card/xref-card';
 import { renderLocationMarkerEditor, renderLocationMarkerPreview } from './components/location-marker/location-marker';
 import { renderDocumentAttachmentManager } from './components/document-attachments/document-attachments';
 import { renderDeleteControl } from './components/delete-control/delete-control';
+import { renderCssFieldWithVisualEditor } from './components/css-editor/css-editor';
+import { renderSpacingBoxModel } from './components/css-editor/spacing-box-model';
 import { getComponentListAddLabel, getComponentListEditLabel, hasComponentListItems } from './components/component-list/component-list-labels';
 import { renderTagEditor } from './tag-editor';
 import { getTemplateFields, renderTemplateGhosts } from './template';
@@ -1543,24 +1545,15 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
     const label = getTextLineStyleLabel(name, style);
     const spacing = getTextLineStyleSpacing(style.css);
     const rawCss = formatTextLineStyleCssLines(style.css);
-    const renderSpacingInput = (property: string, shortLabel: string): string => `<label class="paragraph-style-box-field paragraph-style-box-field-${deps.escapeAttr(property)}">
-      <span class="${property.startsWith('margin-') ? 'paragraph-style-margin-mobile-label' : 'sr-only'}">${shortLabel}</span>
-      <input data-field="text-line-style-spacing" data-style-name="${deps.escapeAttr(name)}" data-css-property="${deps.escapeAttr(property)}" value="${deps.escapeAttr(spacing[property] ?? '')}" placeholder="0" aria-label="${deps.escapeAttr(`${shortLabel} ${property.startsWith('margin-') ? 'margin' : 'padding'}`)}" />
-    </label>`;
-    const boxModel = `<div class="paragraph-style-box-model" aria-label="${deps.escapeAttr(`${label} box model spacing`)}">
-        <strong class="paragraph-style-box-model-label paragraph-style-box-model-label-margin">Margin</strong>
-        ${renderSpacingInput('margin-top', 'Top')}
-        ${renderSpacingInput('margin-right', 'Right')}
-        ${renderSpacingInput('margin-bottom', 'Bottom')}
-        ${renderSpacingInput('margin-left', 'Left')}
-        <div class="paragraph-style-padding-box">
-          <strong class="paragraph-style-box-model-label paragraph-style-box-model-label-padding">Padding</strong>
-          ${renderSpacingInput('padding-top', 'Top')}
-          ${renderSpacingInput('padding-right', 'Right')}
-          ${renderSpacingInput('padding-bottom', 'Bottom')}
-          ${renderSpacingInput('padding-left', 'Left')}
-        </div>
-      </div>`;
+    const boxModel = renderSpacingBoxModel({
+      ariaLabel: `${label} box model spacing`,
+      values: spacing,
+      inputAttributes: (property) => ({
+        'data-field': 'text-line-style-spacing',
+        'data-style-name': name,
+        'data-css-property': property,
+      }),
+    });
     return `<div class="paragraph-style-edit-panel" data-edit-style-name="${deps.escapeAttr(name)}" hidden>
       <div class="paragraph-style-edit-title">
         <span>${deps.escapeHtml(label)}</span>
@@ -1970,24 +1963,15 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
       const css = getTextLineStylePreviewCss(style.css);
       const rawCss = formatTextLineStyleCssLines(style.css);
       const spacing = getTextLineStyleSpacing(style.css);
-      const renderSpacingInput = (property: string, shortLabel: string): string => `<label class="paragraph-style-box-field paragraph-style-box-field-${deps.escapeAttr(property)}">
-        <span class="${property.startsWith('margin-') ? 'paragraph-style-margin-mobile-label' : 'sr-only'}">${shortLabel}</span>
-        <input data-field="text-line-style-spacing" data-style-name="${deps.escapeAttr(name)}" data-css-property="${deps.escapeAttr(property)}" value="${deps.escapeAttr(spacing[property] ?? '')}" placeholder="0" aria-label="${deps.escapeAttr(`${shortLabel} ${property.startsWith('margin-') ? 'margin' : 'padding'}`)}" />
-      </label>`;
-      const boxModel = `<div class="paragraph-style-box-model" aria-label="${deps.escapeAttr(`${label} box model spacing`)}">
-            <strong class="paragraph-style-box-model-label paragraph-style-box-model-label-margin">Margin</strong>
-            ${renderSpacingInput('margin-top', 'Top')}
-            ${renderSpacingInput('margin-right', 'Right')}
-            ${renderSpacingInput('margin-bottom', 'Bottom')}
-            ${renderSpacingInput('margin-left', 'Left')}
-            <div class="paragraph-style-padding-box">
-              <strong class="paragraph-style-box-model-label paragraph-style-box-model-label-padding">Padding</strong>
-              ${renderSpacingInput('padding-top', 'Top')}
-              ${renderSpacingInput('padding-right', 'Right')}
-              ${renderSpacingInput('padding-bottom', 'Bottom')}
-              ${renderSpacingInput('padding-left', 'Left')}
-            </div>
-          </div>`;
+      const boxModel = renderSpacingBoxModel({
+        ariaLabel: `${label} box model spacing`,
+        values: spacing,
+        inputAttributes: (property) => ({
+          'data-field': 'text-line-style-spacing',
+          'data-style-name': name,
+          'data-css-property': property,
+        }),
+      });
       return `<details class="text-line-style-row template-def-details" data-text-line-style-name="${deps.escapeAttr(name)}"${state.openTextLineStyleName === name ? ' open' : ''}>
         <summary class="template-def-summary">
           <span class="template-def-summary-text">
@@ -2030,24 +2014,16 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
       const label = getHeadingStyleLabel(name, style);
       const rawCss = formatHeadingStyleCssLines(style.css);
       const spacing = getHeadingStyleSpacing(style.css);
-      const renderSpacingInput = (property: string, shortLabel: string): string => `<label class="paragraph-style-box-field paragraph-style-box-field-${deps.escapeAttr(property)}">
-        <span class="${property.startsWith('margin-') ? 'paragraph-style-margin-mobile-label' : 'sr-only'}">${shortLabel}</span>
-        <input data-field="heading-style-spacing" data-heading-style-name="${deps.escapeAttr(name)}" data-css-property="${deps.escapeAttr(property)}" value="${deps.escapeAttr(spacing[property] ?? '')}" placeholder="0" aria-label="${deps.escapeAttr(`${label} ${shortLabel.toLowerCase()} ${property.startsWith('margin-') ? 'margin' : 'padding'}`)}" />
-      </label>`;
-      const boxModel = `<div class="paragraph-style-box-model" aria-label="${deps.escapeAttr(`${label} box model spacing`)}">
-            <strong class="paragraph-style-box-model-label paragraph-style-box-model-label-margin">Margin</strong>
-            ${renderSpacingInput('margin-top', 'Top')}
-            ${renderSpacingInput('margin-right', 'Right')}
-            ${renderSpacingInput('margin-bottom', 'Bottom')}
-            ${renderSpacingInput('margin-left', 'Left')}
-            <div class="paragraph-style-padding-box">
-              <strong class="paragraph-style-box-model-label paragraph-style-box-model-label-padding">Padding</strong>
-              ${renderSpacingInput('padding-top', 'Top')}
-              ${renderSpacingInput('padding-right', 'Right')}
-              ${renderSpacingInput('padding-bottom', 'Bottom')}
-              ${renderSpacingInput('padding-left', 'Left')}
-            </div>
-          </div>`;
+      const boxModel = renderSpacingBoxModel({
+        ariaLabel: `${label} box model spacing`,
+        values: spacing,
+        inputAttributes: (property) => ({
+          'data-field': 'heading-style-spacing',
+          'data-heading-style-name': name,
+          'data-css-property': property,
+        }),
+        inputAriaLabel: (property, shortLabel) => `${label} ${shortLabel.toLowerCase()} ${property.startsWith('margin-') ? 'margin' : 'padding'}`,
+      });
       return `<details class="heading-style-row template-def-details" data-heading-style-name="${deps.escapeAttr(name)}">
         <summary class="template-def-summary">
           <span class="template-def-summary-text">
@@ -2267,16 +2243,18 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
             value="${deps.escapeAttr(block.schema.id)}"
           />
         </label>
-        <label>
-          <span>Custom CSS</span>
-          <textarea
-            rows="2"
-            data-section-key="${deps.escapeAttr(sectionKey)}"
-            data-block-id="${deps.escapeAttr(block.id)}"
-            data-field="block-custom-css"
-            placeholder="margin: 0.5rem 0;"
-          >${deps.escapeHtml(block.schema.css)}</textarea>
-        </label>
+        ${renderCssFieldWithVisualEditor({
+      label: 'Custom CSS',
+      value: block.schema.css,
+      textareaRows: 2,
+      textareaPlaceholder: 'margin: 0.5rem 0;',
+      textareaAttributes: {
+        'data-section-key': sectionKey,
+        'data-block-id': block.id,
+        'data-field': 'block-custom-css',
+      },
+      ariaLabelPrefix: 'Component',
+    })}
         <label>
           <span>Tags</span>
           ${renderTagEditor(

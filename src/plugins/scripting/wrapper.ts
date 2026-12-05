@@ -7,6 +7,7 @@ import {
   type ScriptingLibraryName,
 } from './python-program';
 import { createScriptingRegexBridge, type HvyScriptingRegexBridge } from './regex-bridge';
+import { loadScriptingHashlibBridge, type HvyScriptingHashlibBridge } from './hashlib-bridge';
 import { cleanScriptingErrorDetail, summarizeScriptingError } from './script-error-text';
 import { checkScriptSourcePolicy } from './script-source-policy';
 import { createScriptingRuntime, type ScriptingDbApi, type ScriptingFormApi, type ScriptingRuntime } from './runtime';
@@ -72,6 +73,8 @@ interface HvyScriptingGlobal {
   results: Record<string, unknown>;
   callbacks: Record<string, () => void>;
   regex: HvyScriptingRegexBridge;
+  /** Set once a program enabling the checked `hashlib` library first runs. */
+  hashlib?: HvyScriptingHashlibBridge;
   sourcePolicyError(source: string): string | null;
   valueKind(value: unknown): HvyScriptingValueKind;
   traceFilenames: Record<string, string>;
@@ -315,6 +318,8 @@ export interface RunUserScriptOptions {
   renderOnMutation?: boolean;
   /** True when a trusted user event started this run; see beginScriptCycleExecution. */
   startedByUser?: boolean;
+  /** True when this script run is executing as part of an active document hook. */
+  fromDocumentHook?: boolean;
   form?: ScriptingFormApi;
   exportRuleRecorder?: HvyPdfExportRuleRecorder;
   injectedGlobals?: Record<string, unknown>;
@@ -373,8 +378,13 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
     };
   }
 
+  const requestedLibraries = options.libraries ?? [];
+  const libraries = SCRIPTING_LIBRARY_OPTIONS.filter((name) => requestedLibraries.includes(name));
   try {
     await loadBrython();
+    if (libraries.includes('hashlib')) {
+      getScriptingGlobal().hashlib ??= await loadScriptingHashlibBridge();
+    }
   } catch (error) {
     return {
       ok: false,
@@ -421,6 +431,8 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
   }
   let renderCycleExecution = cycleExecution;
   let initialExecutionActive = true;
+  let initialFlushActive = true;
+  let initialHookRun = null as Promise<unknown> | null;
   let hasPluginCallbacks = false;
   let callbackResourcesActive = true;
   let disposedCallbackReason: HvyDisposedCallbackReason | null = null;
@@ -546,7 +558,15 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
         noteScriptHistoryChange();
         notifyDocumentMayHaveChanged(`script:${options.changeReason ?? 'run'}`, 'script', { authoritative: true });
         // The mutation render waits for these hooks, so scripts they rerun share it.
-        return runPluginDocumentHooks('script-edit', { hostRendersAfter: rendersAfter, serializedDocument });
+        const hookRun = runPluginDocumentHooks('script-edit', {
+          hostRendersAfter: rendersAfter,
+          serializedDocument,
+          fromDocumentHook: options.fromDocumentHook === true && initialFlushActive,
+        });
+        if (initialFlushActive) {
+          initialHookRun = hookRun;
+        }
+        return hookRun;
       });
     },
     beforeMutationRender: () => renderCycleExecution?.beforeMutationRender(),
@@ -554,8 +574,6 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
   }));
   const runtimeId = `r${++runtimeCounter}`;
   const scripting = getScriptingGlobal();
-  const requestedLibraries = options.libraries ?? [];
-  const libraries = SCRIPTING_LIBRARY_OPTIONS.filter((name) => requestedLibraries.includes(name));
   const sanitizedSource = stripPythonImports(options.source, libraries);
   scripting.runtimes[runtimeId] = runtime;
   scripting.sources[runtimeId] = wrapPythonSourceInFunction(sanitizedSource);
@@ -567,8 +585,9 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
   scripting.errors[runtimeId] = null;
   scripting.results[runtimeId] = undefined;
 
+  let result: ScriptingRunResult;
   try {
-    return await new Promise((resolve) => {
+    result = await new Promise<ScriptingRunResult>((resolve) => {
       scripting.callbacks[runtimeId] = () => {
         initialExecutionActive = false;
         lastExecutionEndedAt = performance.now();
@@ -627,6 +646,7 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
         if (dbMutated) {
           runtime.doc.rerender();
         }
+        initialFlushActive = false;
         // A caller that renders after this run covers only the run itself.
         // Callbacks that fire later (plugin results, timers) render their own edits.
         runtime.setRenderOnMutation(true);
@@ -660,4 +680,8 @@ export async function runUserScript(options: RunUserScriptOptions): Promise<Scri
   } finally {
     cycleExecution?.complete();
   }
+  if (initialHookRun && !options.fromDocumentHook) {
+    await initialHookRun.catch(() => undefined);
+  }
+  return result;
 }

@@ -17,6 +17,7 @@ import { renderTextReader } from '../editor/components/text/text';
 import { renderXrefCardReader } from '../editor/components/xref-card/xref-card';
 import { renderLinkAttachmentPicker } from '../editor/components/link-attachment-picker/link-attachment-picker';
 import { renderLinkDocumentPicker } from '../editor/components/link-document-picker/link-document-picker';
+import { renderCssFieldWithVisualEditor } from '../editor/components/css-editor/css-editor';
 import { mergeTextPlaceholders, type ComponentRenderHelpers, type ReaderBlockRenderOptions, type TextPlaceholderContextOptions, type TextPlaceholderDefinition } from '../editor/component-helpers';
 import { renderAddComponentPicker } from '../editor/component-picker';
 import type { BlockSchema, VisualBlock, VisualSection } from '../editor/types';
@@ -2541,10 +2542,14 @@ export function createReaderRenderer(state: ReaderRenderState, deps: ReaderRende
                 placeholder="Blank keeps generated ID"
               />
             </label>
-            <label>
-              <span>Style via CSS</span>
-              <textarea id="modalCssInput">${deps.escapeHtml(section.css)}</textarea>
-            </label>
+            ${renderCssFieldWithVisualEditor({
+      label: 'Style via CSS',
+      value: section.css,
+      textareaId: 'modalCssInput',
+      textareaRows: 3,
+      textareaPlaceholder: 'padding: 0.75rem; border-radius: 8px;',
+      ariaLabelPrefix: 'Section',
+    })}
             <label>
               <span>Tags</span>
               ${renderTagEditor(

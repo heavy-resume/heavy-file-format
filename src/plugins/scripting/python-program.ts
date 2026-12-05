@@ -5,11 +5,12 @@ import datetimeShim from './python/datetime-shim.py?raw';
 import datetimeFormatShim from './python/datetime-format-shim.py?raw';
 import timezoneShim from './python/timezone-shim.py?raw';
 import reShim from './python/re-shim.py?raw';
+import hashlibShim from './python/hashlib-shim.py?raw';
 import docArguments from './python/doc-arguments.py?raw';
 import hostBridge from './python/host-bridge.py?raw';
 import programRunner from './python/program-runner.py?raw';
 
-export const SCRIPTING_LIBRARY_OPTIONS = ['random', 're', 'datetime', 'zoneinfo', 'tzlocal'] as const;
+export const SCRIPTING_LIBRARY_OPTIONS = ['random', 're', 'datetime', 'zoneinfo', 'tzlocal', 'hashlib'] as const;
 export type ScriptingLibraryName = (typeof SCRIPTING_LIBRARY_OPTIONS)[number];
 
 // `zoneinfo` and `tzlocal` hand out tzinfo objects for the checked `datetime`
@@ -21,6 +22,7 @@ const LIBRARY_FILES: Record<ScriptingLibraryName, readonly string[]> = {
   datetime: DATE_TIME_LIBRARY_FILES,
   zoneinfo: DATE_TIME_LIBRARY_FILES,
   tzlocal: DATE_TIME_LIBRARY_FILES,
+  hashlib: [hashlibShim],
 };
 
 // Order matters: later files call functions and classes defined by earlier ones,

@@ -254,6 +254,21 @@ theme:
 
   `zoneinfo` provides `ZoneInfo(key)`, `ZoneInfo.no_cache(key)`, `ZoneInfoNotFoundError`, and
   `available_timezones()`. `tzlocal` provides `get_localzone()` and `get_localzone_name()`.
+
+  Enable `hashlib` with `pluginConfig.libraries: ["hashlib"]` for `md5`, `sha1`, `sha224`, `sha256`, `sha384`,
+  and `sha512` digests. Hashes take bytes, so encode text first:
+
+  ```python
+  import hashlib
+
+  checksum = hashlib.sha256("example text".encode()).hexdigest()
+  running = hashlib.new("md5")
+  running.update(b"part one")
+  running.update(b"part two")
+  short_id = running.hexdigest()[:8]
+  ```
+
+  Hash objects provide `update()`, `digest()`, `hexdigest()`, `copy()`, `name`, `digest_size`, and `block_size`.
 <!--hvy: {"id":"limits","lock":false,"expanded":false,"highlight":false}-->
 #! Limits and security
 

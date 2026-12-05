@@ -150,6 +150,8 @@ def __hvy_script_import__(name, globals=None, locals=None, fromlist=(), level=0)
         return __HvyZoneinfoModule__()
     if root_name == "tzlocal":
         return __HvyTzlocalModule__()
+    if root_name == "hashlib":
+        return __HvyHashlibModule__()
     return __hvy_builtin_import__(name, globals, locals, fromlist, level)
 
 

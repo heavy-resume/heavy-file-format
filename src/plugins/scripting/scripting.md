@@ -16,6 +16,7 @@ in `block.schema.pluginConfig`.
   - `sandbox-prelude.py`: wrapper globals, guarded builtins, restricted builtin stubs, import hook
   - `random-shim.py`, `re-shim.py`: checked library implementations
   - `datetime-shim.py`, `datetime-format-shim.py`, `timezone-shim.py`: checked `datetime`, `zoneinfo`, and `tzlocal`
+  - `hashlib-shim.py`: checked `hashlib`
   - Library files are compiled only into programs that enable that library
 - `clock-bridge.ts`: current time and Intl time zone lookups for the checked date/time libraries
   - `doc-arguments.py`: parameter-kind helpers that check, convert and reject `doc` call arguments
@@ -25,6 +26,7 @@ in `block.schema.pluginConfig`.
 - `script-source-policy.ts`: lexical policy shared by execution, `eval`, and lint
 - `script-error-text.ts`: traceback summary and cleanup for display
 - `regex-bridge.ts`: JavaScript regex engine behind `re-shim.py`
+- `hashlib-bridge.ts`: hash engine behind `hashlib-shim.py`, using the CryptoJS rollups from Brython's stdlib (`virtual:hvy-brython-crypto-js`), loaded only when a script enables `hashlib`
 - `brython-interop-policy.ts`: blocked attribute names (`constructor`, `prototype`, ...) and the guard installed on Brython
 - `brython-source-patches.ts`: load-time patches to Brython's converters (`null` / `undefined` to `None` and back), attribute lookups (blocked-name guard) and tracer hooks (frames whose tracer is `None`)
 - `runtime.ts`: restricted runtime surface exposed to user scripts as `doc`
@@ -65,7 +67,7 @@ expressions during `compile(...)`.
 
 Document scripts use `createBrythonMinimalVfsPlugin()` to provide Brython with a tiny
 virtual filesystem containing only `browser` and `sys`. Keep checked libraries
-such as `random`, `re`, `datetime`, `zoneinfo`, and `tzlocal` in the `python/*-shim.py` files instead of bundling Brython's
+such as `random`, `re`, `datetime`, `zoneinfo`, `tzlocal`, and `hashlib` in the `python/*-shim.py` files instead of bundling Brython's
 real stdlib modules such as `re`, `python_re`, or `enum`; otherwise checked
 imports can expose a larger module object graph than the restricted environment intends.
 

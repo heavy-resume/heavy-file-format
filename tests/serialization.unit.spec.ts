@@ -605,7 +605,7 @@ hvy_version: 0.1
    <!--hvy:text {}-->
     Stub
 
-  <!--hvy:expandable:content {"css":"margin-top: 0.5rem;","description":"Detailed body"}-->
+  <!--hvy:expandable:content {"css":"margin-top: 0.5rem;","description":"Detailed body","title":"Fake detail title"}-->
 
    <!--hvy:text {}-->
     Content
@@ -615,11 +615,12 @@ hvy_version: 0.1
   const output = serializeWithState(document);
 
   expect(output).toContain('<!--hvy:expandable:stub {"css":"padding: 0.25rem 0;","description":"Collapsed summary row"}-->');
-  expect(output).toContain('<!--hvy:expandable:content {"css":"margin-top: 0.5rem;","description":"Detailed body"}-->');
+  expect(output).toContain('<!--hvy:expandable:content {"css":"margin-top: 0.5rem;","description":"Detailed body","title":"Fake detail title"}-->');
   expect(output).not.toContain('"expandableStubCss"');
   expect(output).not.toContain('"expandableContentCss"');
   expect(output).not.toContain('"expandableStubDescription"');
   expect(output).not.toContain('"expandableContentDescription"');
+  expect(output).not.toContain('"expandableContentTitle"');
 });
 
 test('preserves reader_max_width in document front matter on round-trip', () => {

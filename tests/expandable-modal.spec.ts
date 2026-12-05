@@ -86,6 +86,44 @@ test('the expandable-close placeholder closes a modal expandable from its conten
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
+test('scrolled, hovered modal content never covers the modal close button', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Raw', exact: true }).click();
+  await page.locator('#rawEditor').fill(`---
+hvy_version: 0.1
+---
+
+<!--hvy: {"id":"main"}-->
+#! Main
+
+ <!--hvy:expandable {"id":"fake-record","expandablePresentation":"modal"}-->
+  <!--hvy:expandable:stub {}-->
+   <!--hvy:text {"id":"fake-stub"}-->
+    Fake stub text
+  <!--hvy:expandable:content {}-->
+   <!--hvy:expandable {"id":"fake-nested"}-->
+    <!--hvy:expandable:stub {}-->
+     <!--hvy:text {"id":"fake-nested-stub"}-->
+      ${'Fake nested stub text that wraps across several lines. '.repeat(12)}
+    <!--hvy:expandable:content {}-->
+     <!--hvy:text {"id":"fake-nested-detail"}-->
+      Fake nested detail
+${fillerSections.replace(/\n /g, '\n   ')}`);
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.getByRole('button', { name: 'Viewer', exact: true }).click();
+  await page.locator('#readerDocument').getByText('Fake stub text').click();
+  await page.locator('.expandable-modal-body').evaluate((body) => { body.scrollTop = 40; });
+  await page.getByRole('dialog').getByText('Fake nested stub text').first().hover({ position: { x: 20, y: 60 } });
+
+  const topElementAtClose = await page.locator('.expandable-modal-close').evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return button.contains(hit);
+  });
+
+  expect(topElementAtClose).toBe(true);
+});
+
 test('expandableExpanded does not open a modal expandable on load', async ({ page }) => {
   await openViewerWithModalExpandable(page, 'true');
 
@@ -138,6 +176,67 @@ hvy_version: 0.1
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Raw', exact: true }).click();
   await expect(page.locator('#rawEditor')).toContainText('"expandablePresentation":"modal"');
+});
+
+test('a modal title shows in the header and names the dialog', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Raw', exact: true }).click();
+  await page.locator('#rawEditor').fill(`---
+hvy_version: 0.1
+---
+
+<!--hvy: {"id":"main"}-->
+#! Main
+
+ <!--hvy:expandable {"id":"fake-record","expandablePresentation":"modal"}-->
+  <!--hvy:expandable:stub {}-->
+   <!--hvy:text {"id":"fake-stub"}-->
+    Fake stub text
+  <!--hvy:expandable:content {"title":"Fake modal title"}-->
+   <!--hvy:text {"id":"fake-detail"}-->
+    Fake hidden detail
+`);
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.getByRole('button', { name: 'Viewer', exact: true }).click();
+
+  await expect(page.locator('#readerDocument')).not.toContainText('Fake modal title');
+  await page.locator('#readerDocument').getByText('Fake stub text').click();
+
+  await expect(page.getByRole('dialog', { name: 'Fake modal title' })).toBeVisible();
+  await expect(page.locator('.expandable-modal-header .expandable-modal-title')).toHaveText('Fake modal title');
+});
+
+test('typing a modal title in the editor keeps focus and writes the content slot', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Raw', exact: true }).click();
+  await page.locator('#rawEditor').fill(`---
+hvy_version: 0.1
+---
+
+<!--hvy: {"id":"main"}-->
+#! Main
+
+ <!--hvy:expandable {"id":"fake-record","expandablePresentation":"modal"}-->
+  <!--hvy:expandable:stub {}-->
+   <!--hvy:text {"id":"fake-stub"}-->
+    Fake stub text
+  <!--hvy:expandable:content {}-->
+   <!--hvy:text {"id":"fake-detail"}-->
+    Fake hidden detail
+`);
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await page.locator('.editor-block-passive', { has: page.locator('.expandable-reader') }).first().click();
+  const activeBlock = page.locator('.editor-block', { has: page.locator('.expand-chooser-grid') }).first();
+  await activeBlock.locator('[data-expandable-panel="expanded"]').first().click();
+  await activeBlock.locator('.expandable-part-expanded .expandable-pane-meta-button').click();
+
+  await activeBlock.locator('[data-field="block-expandable-content-title"]').pressSequentially('Fake typed title');
+
+  await expect(activeBlock.locator('[data-field="block-expandable-content-title"]')).toBeFocused();
+  await expect(activeBlock.locator('[data-field="block-expandable-content-title"]')).toHaveValue('Fake typed title');
+  await page.getByRole('button', { name: 'Raw', exact: true }).click();
+  await expect(page.locator('#rawEditor')).toContainText('<!--hvy:expandable:content {"title":"Fake typed title"}-->');
 });
 
 const embeddedEntries = [

@@ -1,6 +1,5 @@
 import type { CanvasDrawing, CanvasPoint } from './canvas-drawing-format';
-import { shapeBounds } from './canvas-shapes';
-import type { CanvasBounds } from './canvas-selection';
+import { itemBounds, type CanvasBounds } from './canvas-selection';
 
 // Alignment guides: while drawing, moving, or dragging a handle, a point (or a
 // selection's edges and center) snaps its x and/or y to key points of other
@@ -49,7 +48,8 @@ export function collectGuideTargets(drawing: CanvasDrawing, excludeIds: Readonly
         xs.push(item.from.x, item.to.x);
         ys.push(item.from.y, item.to.y);
       } else {
-        const { left, top, right, bottom } = shapeBounds(item);
+        // A rotated box lines up by the upright box around it.
+        const { left, top, right, bottom } = itemBounds(item)!;
         xs.push(left, (left + right) / 2, right);
         ys.push(top, (top + bottom) / 2, bottom);
       }

@@ -11,7 +11,7 @@ import {
 import { eraseCanvasDrawing } from '../src/plugins/canvas/canvas-erase';
 import { applyCanvasHistoryData, createCanvasHistoryData } from '../src/plugins/canvas/canvas-history';
 import { addCanvasLineSample, fitCanvasLine, MAX_LINE_SAMPLES } from '../src/plugins/canvas/canvas-line-fit';
-import { constrainShapeEnd, lineMidpoint, resizeShape, snapToShapeOutline } from '../src/plugins/canvas/canvas-shapes';
+import { constrainShapeEnd, lineMidpoint, realignText, resizeShape, snapToShapeOutline, textAnchorInBox } from '../src/plugins/canvas/canvas-shapes';
 import { configurePluginBlock } from '../src/plugins/plugin-block';
 import { deserializeDocument } from '../src/serialization';
 
@@ -87,6 +87,49 @@ describe('canvas drawing format', () => {
       { kind: 'brush', color: '#abcdef', width: 2, points: [{ x: 1, y: 2 }] },
       { kind: 'shape', id: 'shape-box', shape: 'rect', from: { x: 0, y: 0 }, to: { x: 5, y: 5 }, color: '#1f2937', width: 4 },
       { kind: 'shape', id: 'shape-line', shape: 'line', from: { x: 0, y: 0 }, to: { x: 5, y: 0 }, color: '#1f2937', width: 4 },
+    ]));
+  });
+
+  test('keeps rotation on text, rectangles, and ellipses, wrapped into (-180, 180], and drops it on lines and at 0', () => {
+    expect(normalizeCanvasDrawing({
+      version: 2,
+      layers: [{
+        id: 'layer-1',
+        items: [
+          { kind: 'shape', id: 'shape-box', shape: 'rect', from: { x: 0, y: 0 }, to: { x: 5, y: 5 }, rotation: 370 },
+          { kind: 'shape', id: 'shape-ring', shape: 'ellipse', from: { x: 0, y: 0 }, to: { x: 5, y: 5 }, rotation: 360 },
+          { kind: 'shape', id: 'shape-line', shape: 'line', from: { x: 0, y: 0 }, to: { x: 5, y: 0 }, rotation: 45 },
+          { kind: 'text', id: 'text-label', text: 'Placeholder', at: { x: 0, y: 0 }, rotation: -190 },
+          { kind: 'text', id: 'text-bad-angle', text: 'Placeholder', at: { x: 0, y: 0 }, rotation: 'bad' },
+        ],
+      }],
+    })).toEqual(singleLayer([
+      { kind: 'shape', id: 'shape-box', shape: 'rect', from: { x: 0, y: 0 }, to: { x: 5, y: 5 }, color: '#1f2937', width: 4, rotation: 10 },
+      { kind: 'shape', id: 'shape-ring', shape: 'ellipse', from: { x: 0, y: 0 }, to: { x: 5, y: 5 }, color: '#1f2937', width: 4 },
+      { kind: 'shape', id: 'shape-line', shape: 'line', from: { x: 0, y: 0 }, to: { x: 5, y: 0 }, color: '#1f2937', width: 4 },
+      { kind: 'text', id: 'text-label', text: 'Placeholder', at: { x: 0, y: 0 }, size: 24, color: '#1f2937', font: 'sans-serif', rotation: 170 },
+      { kind: 'text', id: 'text-bad-angle', text: 'Placeholder', at: { x: 0, y: 0 }, size: 24, color: '#1f2937', font: 'sans-serif' },
+    ]));
+  });
+
+  test('keeps left and right text alignment, and drops center and unknown values', () => {
+    const text = { kind: 'text', text: 'Placeholder', at: { x: 0, y: 0 } };
+    expect(normalizeCanvasDrawing({
+      version: 2,
+      layers: [{
+        id: 'layer-1',
+        items: [
+          { ...text, id: 'text-left', align: 'left' },
+          { ...text, id: 'text-right', align: 'right' },
+          { ...text, id: 'text-center', align: 'center' },
+          { ...text, id: 'text-unknown', align: 'justify' },
+        ],
+      }],
+    })).toEqual(singleLayer([
+      { ...text, id: 'text-left', size: 24, color: '#1f2937', font: 'sans-serif', align: 'left' } as CanvasItem,
+      { ...text, id: 'text-right', size: 24, color: '#1f2937', font: 'sans-serif', align: 'right' } as CanvasItem,
+      { ...text, id: 'text-center', size: 24, color: '#1f2937', font: 'sans-serif' } as CanvasItem,
+      { ...text, id: 'text-unknown', size: 24, color: '#1f2937', font: 'sans-serif' } as CanvasItem,
     ]));
   });
 
@@ -208,6 +251,14 @@ describe('canvas eraser', () => {
     expect(after.layers[0]!.items[0]).toBe(shape);
   });
 
+  test('before, erase beside and then over text turned 90 degrees, after: only the touch on its turned block removes it', () => {
+    // Upright, the block is about 123 wide and 25 tall around (100, 100); turned, it is 25 wide and 123 tall.
+    const before = singleLayer([{ kind: 'text', id: 'text-label', text: 'Placeholder', at: { x: 100, y: 100 }, size: 20, color: '#111111', font: 'sans-serif', rotation: 90 }]);
+
+    expect(eraseCanvasDrawing(before, 'layer-1', [{ x: 150, y: 100 }], 4)).toBe(before);
+    expect(eraseCanvasDrawing(before, 'layer-1', [{ x: 100, y: 150 }], 4).layers[0]!.items).toEqual([]);
+  });
+
   test('erasing only touches the given layer, and a miss returns the same drawing', () => {
     const before: CanvasDrawing = {
       version: 2,
@@ -238,6 +289,35 @@ describe('canvas shape geometry', () => {
     expect(snapToShapeOutline([box], { x: 92, y: 130 }, 12, null)?.point).toEqual({ x: 100, y: 130 });
     expect(snapToShapeOutline([box], { x: 150, y: 150 }, 12, null)?.point).toEqual({ x: 150, y: 160 });
     expect(snapToShapeOutline([box], { x: 60, y: 130 }, 12, null)).toBeNull();
+  });
+
+  test('line ends snap to the outline of a box turned 90 degrees', () => {
+    // 100 x 60 box around (150, 130); turned, it spans x 120..180 and y 80..180.
+    const box = { kind: 'shape' as const, id: 'shape-box', shape: 'rect' as const, from: { x: 100, y: 100 }, to: { x: 200, y: 160 }, color: '#111111', width: 2, rotation: 90 };
+
+    const snapped = snapToShapeOutline([box], { x: 112, y: 130 }, 12, null)!.point;
+
+    expect(snapped.x).toBeCloseTo(120, 6);
+    expect(snapped.y).toBeCloseTo(130, 6);
+  });
+
+  test('before, realign centered text 100 wide, after: its anchor slides to the new side and the block stays put', () => {
+    const centered = { kind: 'text' as const, id: 'text-label', text: 'Placeholder', at: { x: 200, y: 100 }, size: 20, color: '#111111', font: 'sans-serif' };
+
+    expect(realignText(centered, 'left', 100)).toEqual({ ...centered, at: { x: 150, y: 100 }, align: 'left' });
+    expect(realignText({ ...centered, at: { x: 150, y: 100 }, align: 'left' }, 'center', 100)).toEqual(centered);
+    // Turned a quarter turn, the block's width runs down the page.
+    const turned = realignText({ ...centered, rotation: 90 }, 'right', 100);
+    expect(turned.at.x).toBeCloseTo(200, 6);
+    expect(turned.at.y).toBeCloseTo(150, 6);
+  });
+
+  test('new text in a box anchors on the side matching its alignment, inset from the edge', () => {
+    const box = { kind: 'shape' as const, id: 'shape-box', shape: 'rect' as const, from: { x: 100, y: 100 }, to: { x: 300, y: 160 }, color: '#111111', width: 2 };
+
+    expect(textAnchorInBox(box, 'left', 10)).toEqual({ x: 110, y: 130 });
+    expect(textAnchorInBox(box, 'center', 10)).toEqual({ x: 200, y: 130 });
+    expect(textAnchorInBox(box, 'right', 10)).toEqual({ x: 290, y: 130 });
   });
 
   test('dragging the curve handle bends the line through the dragged point', () => {

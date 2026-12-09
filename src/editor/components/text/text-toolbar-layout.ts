@@ -1,4 +1,5 @@
 import { chevronLeftIcon, chevronRightIcon, closeIcon } from '../../../icons';
+import { getElementCssZoom, getLocalBoundingClientRect, type LocalRect } from '../../../css-zoom';
 
 const textToolbarResizeObservers = new WeakMap<HTMLElement, ResizeObserver>();
 const textToolbarVisibilityBindings = new WeakSet<HTMLElement>();
@@ -56,7 +57,14 @@ export function syncTextToolbarLayout(root: ParentNode): void {
     if (typeof ResizeObserver !== 'function' || textToolbarResizeObservers.has(shell)) {
       return;
     }
-    const observer = new ResizeObserver(() => updateTextToolbarLayout(shell, toolbarSlot));
+    const observer = new ResizeObserver(() => {
+      if (!shell.isConnected || !toolbarSlot.isConnected) {
+        observer.disconnect();
+        textToolbarResizeObservers.delete(shell);
+        return;
+      }
+      scheduleTextToolbarMeasurement(shell, toolbarSlot);
+    });
     observer.observe(toolbarSlot);
     observer.observe(shell);
     const boundary = findTextToolbarBoundary(shell);
@@ -307,11 +315,12 @@ function updateFloatingTextToolbarGeometry(shell: HTMLElement, toolbarSlot: HTML
     return;
   }
 
+  const zoom = getElementCssZoom(shell);
   const boundary = findTextToolbarBoundary(shell);
-  const shellBox = shell.getBoundingClientRect();
-  const boundaryBox = boundary.getBoundingClientRect();
+  const shellBox = getLocalBoundingClientRect(shell, zoom);
+  const boundaryBox = getLocalBoundingClientRect(boundary, zoom);
   const scrollport = shell.closest<HTMLElement>('.editor-tree, .editor-sidebar-panel');
-  const scrollportBox = scrollport?.getBoundingClientRect();
+  const scrollportBox = scrollport ? getLocalBoundingClientRect(scrollport, zoom) : undefined;
   const boundaryLeft = Math.max(boundaryBox.left, scrollportBox?.left ?? boundaryBox.left);
   const boundaryRight = Math.min(boundaryBox.right, scrollportBox?.right ?? boundaryBox.right);
   const availableWidth = Math.max(0, boundaryRight - boundaryLeft - (FLOATING_TOOLBAR_EDGE_INSET_PX * 2));
@@ -320,13 +329,13 @@ function updateFloatingTextToolbarGeometry(shell: HTMLElement, toolbarSlot: HTML
   }
 
   setStylePropertyIfChanged(shell, '--text-editor-toolbar-max-inline-size', `${availableWidth}px`);
-  const toolbarBox = toolbarSlot.getBoundingClientRect();
+  const toolbarBox = getLocalBoundingClientRect(toolbarSlot, zoom);
   if (toolbarBox.width <= 0 || toolbarBox.height <= 0) {
     return;
   }
   setStylePropertyIfChanged(shell, '--text-editor-toolbar-height', `${toolbarBox.height}px`);
 
-  const preferredLeft = getPreferredTextToolbarLeft(shell, toolbarBox.width, shellBox);
+  const preferredLeft = getPreferredTextToolbarLeft(shell, toolbarBox.width, shellBox, zoom);
   const minimumLeft = boundaryLeft + FLOATING_TOOLBAR_EDGE_INSET_PX;
   const maximumLeft = boundaryRight - FLOATING_TOOLBAR_EDGE_INSET_PX - toolbarBox.width;
   const visibleTop = Math.max(boundaryBox.top, scrollportBox?.top ?? boundaryBox.top);
@@ -342,7 +351,8 @@ function updateFloatingTextToolbarGeometry(shell: HTMLElement, toolbarSlot: HTML
         maximumLeft,
         defaultToolbarTop,
         toolbarBox.width,
-        toolbarBox.height
+        toolbarBox.height,
+        zoom
       )
     : preferredToolbarLeft;
   const toolbarRight = toolbarLeft + toolbarBox.width;
@@ -352,7 +362,8 @@ function updateFloatingTextToolbarGeometry(shell: HTMLElement, toolbarSlot: HTML
         toolbarLeft,
         toolbarRight,
         defaultToolbarTop,
-        toolbarBox.height
+        toolbarBox.height,
+        zoom
       )
     : defaultToolbarTop;
   const hasRoomAbove = toolbarTop >= visibleTop;
@@ -380,9 +391,10 @@ function getTextToolbarLeftWithoutComponentControlOverlap(
   maximumLeft: number,
   toolbarTop: number,
   toolbarWidth: number,
-  toolbarHeight: number
+  toolbarHeight: number,
+  zoom: number
 ): number {
-  const controls = getTextToolbarComponentControlBoxes(shell);
+  const controls = getTextToolbarComponentControlBoxes(shell, zoom);
   const toolbarBottom = toolbarTop + toolbarHeight;
   const verticalControls = controls.filter((control) => toolbarTop < control.bottom && toolbarBottom > control.top);
   const candidates = [
@@ -405,9 +417,10 @@ function getTextToolbarTopWithoutComponentControlOverlap(
   toolbarLeft: number,
   toolbarRight: number,
   defaultToolbarTop: number,
-  toolbarHeight: number
+  toolbarHeight: number,
+  zoom: number
 ): number {
-  const controls = getTextToolbarComponentControlBoxes(shell)
+  const controls = getTextToolbarComponentControlBoxes(shell, zoom)
     .filter((control) => toolbarLeft < control.right && toolbarRight > control.left)
     .sort((left, right) => right.top - left.top);
   return controls.reduce((toolbarTop, control) => {
@@ -418,14 +431,14 @@ function getTextToolbarTopWithoutComponentControlOverlap(
   }, defaultToolbarTop);
 }
 
-function getTextToolbarComponentControlBoxes(shell: HTMLElement): DOMRect[] {
+function getTextToolbarComponentControlBoxes(shell: HTMLElement, zoom: number): LocalRect[] {
   const activeBlock = shell.closest<HTMLElement>('.editor-block[data-active-editor-block="true"]');
   if (!activeBlock) return [];
   return [
     ...Array.from(activeBlock.querySelectorAll<HTMLElement>(':scope > .editor-block-context-actions button')),
     ...Array.from(activeBlock.querySelectorAll<HTMLElement>(':scope > .editor-block-head .editor-actions button')),
     ...Array.from(activeBlock.querySelectorAll<HTMLElement>(':scope > .editor-block-remove-button')),
-  ].map((control) => control.getBoundingClientRect());
+  ].map((control) => getLocalBoundingClientRect(control, zoom));
 }
 
 function syncTextToolbarActionRow(shell: HTMLElement, toolbarSlot: HTMLElement, toolbarIsBelow: boolean): void {
@@ -438,8 +451,9 @@ function syncTextToolbarActionRow(shell: HTMLElement, toolbarSlot: HTMLElement, 
     return;
   }
 
-  const actionRowBox = actionRow.getBoundingClientRect();
-  const toolbarBox = toolbar.getBoundingClientRect();
+  const zoom = getElementCssZoom(actionRow);
+  const actionRowBox = getLocalBoundingClientRect(actionRow, zoom);
+  const toolbarBox = getLocalBoundingClientRect(toolbar, zoom);
   const cancelButton = actionRow.querySelector<HTMLElement>(':scope > .editor-block-cancel-button');
   const doneButton = actionRow.querySelector<HTMLElement>(':scope > .editor-block-done-button');
   if (!cancelButton || !doneButton || actionRowBox.width <= 0 || toolbarBox.width <= 0) {
@@ -448,8 +462,8 @@ function syncTextToolbarActionRow(shell: HTMLElement, toolbarSlot: HTMLElement, 
   }
 
   const actionGap = Number.parseFloat(getComputedStyle(actionRow).columnGap) || 0;
-  const centeredActionsWidth = cancelButton.getBoundingClientRect().width
-    + doneButton.getBoundingClientRect().width
+  const centeredActionsWidth = getLocalBoundingClientRect(cancelButton, zoom).width
+    + getLocalBoundingClientRect(doneButton, zoom).width
     + actionGap;
   const centeredActionsLeft = actionRowBox.left + ((actionRowBox.width - centeredActionsWidth) / 2);
   const centeredActionsRight = centeredActionsLeft + centeredActionsWidth;
@@ -480,17 +494,17 @@ function clearTextToolbarActionRow(actionRow: HTMLElement | null | undefined): v
   actionRow.style.removeProperty('--text-toolbar-width-in-action-row');
 }
 
-function getPreferredTextToolbarLeft(shell: HTMLElement, toolbarWidth: number, shellBox: DOMRect): number {
+function getPreferredTextToolbarLeft(shell: HTMLElement, toolbarWidth: number, shellBox: LocalRect, zoom: number): number {
   const gridCell = shell.closest<HTMLElement>('.grid-field-row');
   if (!gridCell || !gridCell.parentElement) {
     return shellBox.left + ((shellBox.width - toolbarWidth) / 2);
   }
 
-  const gridCellBox = gridCell.getBoundingClientRect();
+  const gridCellBox = getLocalBoundingClientRect(gridCell, zoom);
   const visualRow = Array.from(gridCell.parentElement.children)
     .filter((element): element is HTMLElement => element instanceof HTMLElement && element.matches('.grid-field-row'))
-    .filter((element) => Math.abs(element.getBoundingClientRect().top - gridCellBox.top) <= 1)
-    .sort((left, right) => left.getBoundingClientRect().left - right.getBoundingClientRect().left);
+    .filter((element) => Math.abs(getLocalBoundingClientRect(element, zoom).top - gridCellBox.top) <= 1)
+    .sort((left, right) => getLocalBoundingClientRect(left, zoom).left - getLocalBoundingClientRect(right, zoom).left);
   if (visualRow.length <= 1) {
     return gridCellBox.left + ((gridCellBox.width - toolbarWidth) / 2);
   }

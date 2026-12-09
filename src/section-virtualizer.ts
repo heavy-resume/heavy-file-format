@@ -1,4 +1,5 @@
 import { medianHeightsByShape, type RenderTreeItemSize } from './render-tree-window';
+import { getElementCssZoom, getLocalBoundingClientRect, toLocalCssPx } from './css-zoom';
 
 type SectionVirtualizerOptions = {
   root: HTMLElement;
@@ -53,7 +54,7 @@ const SURFACES = [
 ];
 
 export function getVirtualElementLayoutOffsetTop(element: HTMLElement, scroller: HTMLElement): number {
-  return scroller.scrollTop + element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  return scroller.scrollTop + toLocalCssPx(element.getBoundingClientRect().top - scroller.getBoundingClientRect().top, scroller);
 }
 
 export function virtualizeRenderedSections(options: SectionVirtualizerOptions): void {
@@ -239,7 +240,7 @@ function unloadVirtualSection(
   if (section.dataset.hvyVirtualPlaceholder === 'true' || shouldKeepSectionMounted(section)) {
     return;
   }
-  const rect = section.getBoundingClientRect();
+  const rect = getLocalBoundingClientRect(section);
   const height = Math.max(1, rect.height);
   const footprint = Math.max(1, measureVirtualFootprint(section));
   const placeholder = section.ownerDocument.createElement('div');
@@ -327,7 +328,8 @@ function reserveRestoredSectionLayout(
   placeholder: HTMLElement,
   section: HTMLElement
 ): RestoredSectionLayoutGuard | null {
-  const placeholderHeight = placeholder.getBoundingClientRect().height;
+  const zoom = getElementCssZoom(placeholder);
+  const placeholderHeight = getLocalBoundingClientRect(placeholder, zoom).height;
   if (placeholderHeight <= 0) {
     return null;
   }
@@ -342,7 +344,7 @@ function reserveRestoredSectionLayout(
     ? placeholder.nextElementSibling
     : null;
   const placeholderWasAboveViewport = scroller
-    ? placeholder.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().top + scroller.clientTop
+    ? getLocalBoundingClientRect(placeholder, zoom).bottom <= getLocalBoundingClientRect(scroller, zoom).top + scroller.clientTop
     : false;
   const followingTopBeforeRestore = followingContent?.getBoundingClientRect().top ?? null;
   let aligned = false;
@@ -354,7 +356,7 @@ function reserveRestoredSectionLayout(
         return;
       }
       aligned = true;
-      const delta = followingContent.getBoundingClientRect().top - followingTopBeforeRestore;
+      const delta = toLocalCssPx(followingContent.getBoundingClientRect().top - followingTopBeforeRestore, scroller);
       if (Math.abs(delta) > 0.5) {
         scroller.scrollTop += delta;
       }
@@ -364,8 +366,9 @@ function reserveRestoredSectionLayout(
         return;
       }
       released = true;
+      const releaseZoom = getElementCssZoom(section);
       const sectionWasAboveViewport = scroller
-        ? section.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().top + scroller.clientTop
+        ? getLocalBoundingClientRect(section, releaseZoom).bottom <= getLocalBoundingClientRect(scroller, releaseZoom).top + scroller.clientTop
         : false;
       const followingTop = followingContent?.isConnected
         ? followingContent.getBoundingClientRect().top
@@ -383,7 +386,7 @@ function reserveRestoredSectionLayout(
       if (!scroller || !sectionWasAboveViewport || followingTop === null || !followingContent?.isConnected) {
         return;
       }
-      const delta = followingContent.getBoundingClientRect().top - followingTop;
+      const delta = toLocalCssPx(followingContent.getBoundingClientRect().top - followingTop, scroller);
       if (Math.abs(delta) > 0.5) {
         scroller.scrollTop += delta;
       }
@@ -457,13 +460,14 @@ function restoredSectionImagesHaveLayout(section: HTMLElement): boolean {
 // placeholder, which keeps the block's margins), the spacing comes from the block's own margins instead.
 // Sections keep their box height.
 function measureVirtualFootprint(element: HTMLElement): number {
-  const rect = element.getBoundingClientRect();
+  const zoom = getElementCssZoom(element);
+  const rect = getLocalBoundingClientRect(element, zoom);
   if (!element.dataset.hvyVirtualShape) {
     return rect.height;
   }
   const next = element.nextElementSibling;
   if (next instanceof HTMLElement && next.dataset.hvyVirtualShape) {
-    const nextTop = next.getBoundingClientRect().top;
+    const nextTop = getLocalBoundingClientRect(next, zoom).top;
     if (nextTop >= rect.bottom - 0.5) {
       return nextTop - rect.top;
     }
@@ -555,9 +559,10 @@ function resizeEstimatedPlaceholders(parent: HTMLElement): void {
   }
   const shapeHeights = medianHeightsByShape(measuredSizes);
   const scroller = getVirtualScroller(parent);
-  const scrollerTop = scroller ? scroller.getBoundingClientRect().top + scroller.clientTop : 0;
+  const zoom = getElementCssZoom(scroller ?? parent);
+  const scrollerTop = scroller ? getLocalBoundingClientRect(scroller, zoom).top + scroller.clientTop : 0;
   const resizes = ranges.map(({ placeholder, sizes }) => {
-    const rect = placeholder.getBoundingClientRect();
+    const rect = getLocalBoundingClientRect(placeholder, zoom);
     const height = Math.ceil(sizes.reduce((total, size) => (
       total + (size.measured || size.shapeKey === undefined ? size.height : shapeHeights.get(size.shapeKey) ?? size.height)
     ), 0));

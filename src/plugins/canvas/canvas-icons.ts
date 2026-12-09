@@ -85,3 +85,14 @@ export function canvasLineHeadIcon(side: 'start' | 'end', end: 'arrow' | 'round'
   const tip = side === 'start' ? 'M14 6.5 8.5 12l5.5 5.5' : 'M10 6.5l5.5 5.5-5.5 5.5';
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${body}${end === 'arrow' ? `<path d="${tip}" ${LINE_STYLE_STROKE} stroke-width="2.8"/>` : ''}</svg>`;
 }
+
+// Four text lines lined up left, centered, or right.
+export function canvasTextAlignIcon(align: 'left' | 'center' | 'right'): string {
+  const widths = [16, 10, 14, 8];
+  const lines = widths.map((width, index) => {
+    const start = align === 'left' ? 4 : align === 'right' ? 20 - width : 12 - width / 2;
+    const y = 6 + index * 4;
+    return `<path d="M${start} ${y}h${width}"/>`;
+  });
+  return icon(lines.join(''));
+}

@@ -1,4 +1,5 @@
 import { state } from './state';
+import { getElementCssZoom, getLocalBoundingClientRect } from './css-zoom';
 
 type SidebarHelpKind = 'editor' | 'viewer';
 type SidebarHelpTimers = Record<SidebarHelpKind, number | null>;
@@ -112,10 +113,11 @@ function updateSidebarHelpPositionFor(app: HTMLElement, kind: SidebarHelpKind): 
     return;
   }
 
-  const shellRect = shell.getBoundingClientRect();
-  const sidebarRect = sidebar.getBoundingClientRect();
-  const tabRect = tab.getBoundingClientRect();
-  const balloonRect = balloon.getBoundingClientRect();
+  const zoom = getElementCssZoom(balloon);
+  const shellRect = getLocalBoundingClientRect(shell, zoom);
+  const sidebarRect = getLocalBoundingClientRect(sidebar, zoom);
+  const tabRect = getLocalBoundingClientRect(tab, zoom);
+  const balloonRect = getLocalBoundingClientRect(balloon, zoom);
   if (shellRect.height <= 0 || sidebarRect.width <= 0 || tabRect.width <= 0 || tabRect.height <= 0 || balloonRect.height <= 0) {
     balloon.classList.remove('is-positioned');
     return;

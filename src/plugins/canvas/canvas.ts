@@ -1,6 +1,7 @@
 import type { VisualBlock } from '../../editor/types';
 import { isPdfDocument } from '../../pdf-document-rules';
 import { invertCssColor } from '../../theme';
+import { getElementCssZoom, toLocalCssPx } from '../../css-zoom';
 import type { VisualDocument } from '../../types';
 import { writePluginStaticImageBlock } from '../plugin-static-image-block';
 import { CANVAS_PLUGIN_ID, createBuiltInPluginMetadata } from '../registry';
@@ -27,16 +28,21 @@ import {
   type CanvasLayer,
   type CanvasLayerFilter,
   type CanvasPoint,
+  type CanvasTextAlign,
   type CanvasTextItem,
+  canvasTextAlign,
+  withCanvasTextAlign,
 } from './canvas-drawing-format';
 import { eraseCanvasDrawing } from './canvas-erase';
 import { createCanvasHistoryData, restoreCanvasHistory } from './canvas-history';
 import { renderCanvasLayersPanel } from './canvas-layers-panel';
-import { paintArtboardBackground, paintCanvasDrawing, paintCanvasLayerItems, paintCanvasOverlay, renderCanvasDrawingPngBytes } from './canvas-paint';
+import { measureCanvasTextWidth, paintArtboardBackground, paintCanvasDrawing, paintCanvasLayerItems, paintCanvasOverlay, renderCanvasDrawingPngBytes, type CanvasHandleMode } from './canvas-paint';
+import { realignText } from './canvas-shapes';
 import { NO_GUIDE_LINES } from './canvas-guides';
 import { attachCanvasPointer, type CanvasOverlayState } from './canvas-pointer';
-import { isSelectableItem, unionBounds, type CanvasSelectableItem } from './canvas-selection';
+import { isSelectableItem, selectionFrame, type CanvasSelectableItem } from './canvas-selection';
 import { canvasModalColorField, canvasModalNumberField, canvasModalPercentField, canvasModalToggleField, openCanvasModal, type CanvasModalHandle } from './canvas-modal';
+import { withItemRotation } from './canvas-rotation';
 import { createCanvasTextEditor } from './canvas-text-editor';
 import { attachCanvasViewport, clampView, initialView, fitView, logicalToView, viewToLogical, type CanvasView } from './canvas-viewport';
 import { runsToTextFields, textItemRuns } from './canvas-text-runs';
@@ -117,6 +123,7 @@ interface CanvasUiState {
   tool: CanvasTool;
   lineStyle: CanvasLineStyle;
   textSize: number;
+  textAlign: CanvasTextAlign;
   view: CanvasView;
   viewAutomatic: boolean;
   activeLayerId: string;
@@ -190,12 +197,17 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
   let activeTool: CanvasTool = savedUiState?.tool ?? 'hand';
   let lineStyle: CanvasLineStyle = savedUiState?.lineStyle ?? { startHead: null, endHead: 'arrow', dash: 'solid' };
   let textSize = savedUiState?.textSize ?? 24;
+  // The last alignment picked, used for new text.
+  let textAlign: CanvasTextAlign = savedUiState?.textAlign ?? 'center';
   // Item selection, in any selected layer; the draw layer is always selected.
   let selectedIds: string[] = [];
+  // Double-clicking the selection switches its handles between resizing and
+  // turning it; a different selection starts out resizing.
+  let handleMode: CanvasHandleMode = 'resize';
   let selectedLayerIds = new Set<string>([activeLayerId, ...(savedUiState?.selectedLayerIds ?? [])]);
   let preview: CanvasItem | null = null;
   let overlayState: CanvasOverlayState = { snapPoint: null, guides: NO_GUIDE_LINES, marquee: null, hoverId: null };
-  let toolbarHandles: CanvasToolbarHandles = { fontSize: null };
+  let toolbarHandles: CanvasToolbarHandles = { fontSize: null, textAlign: null };
   let toolbarStale = false;
   // Replaced once the pointer module exists.
   let gestureInProgress = () => false;
@@ -354,11 +366,12 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     if (preview) paintCanvasLayerItems(context, [preview], activeLayer().filter, width, height);
     const selection = editingTextId ? [] : selectedItems();
     const single = selection.length === 1 ? selection[0]! : null;
-    const selectedLine = single?.kind === 'shape' && single.shape === 'line' ? single : null;
+    const selectedLine = handleMode === 'resize' && single?.kind === 'shape' && single.shape === 'line' ? single : null;
     paintCanvasOverlay(context, {
       selected: selection,
       selectedLine,
-      selectionBox: selection.length > 0 && !selectedLine ? unionBounds(selection) : null,
+      selectionFrame: selectedLine ? null : selectionFrame(selection),
+      handleMode,
       hovered: findItem(overlayState.hoverId),
       marquee: overlayState.marquee,
       guides: overlayState.guides,
@@ -402,7 +415,9 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
   };
 
   const select = (itemIds: string[]) => {
-    selectedIds = [...new Set(itemIds)];
+    const next = [...new Set(itemIds)];
+    if (next.length !== selectedIds.length || next.some((id) => !selectedIds.includes(id))) handleMode = 'resize';
+    selectedIds = next;
     overlayState = { ...overlayState, snapPoint: null };
     rebuildControls();
     redraw();
@@ -417,7 +432,8 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
       if (item.kind === 'text') {
         // A size set on the whole item replaces any per-character sizes.
         const { sizes, ...rest } = item;
-        return [item.id, { ...rest, ...(storedColor ? { color: storedColor } : {}), ...(patch.size ? { size: patch.size } : sizes ? { sizes } : {}) }];
+        const restyledText: CanvasTextItem = { ...rest, ...(storedColor ? { color: storedColor } : {}), ...(patch.size ? { size: patch.size } : sizes ? { sizes } : {}) };
+        return [item.id, patch.align ? realignText(restyledText, patch.align, measureCanvasTextWidth(restyledText)) : restyledText];
       }
       const next = { ...item, ...(storedColor ? { color: storedColor } : {}), ...(patch.width ? { width: patch.width } : {}), ...(patch.dash ? { dash: patch.dash } : {}) };
       if (next.kind === 'shape' && next.shape === 'line') {
@@ -463,7 +479,8 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     commit(label, before);
   };
 
-  const editText = (existing: CanvasTextItem | null, at: CanvasPoint) => {
+  // New text takes `rotation`, for example from the rotated box it is centered in.
+  const editText = (existing: CanvasTextItem | null, at: CanvasPoint, rotation: number) => {
     const scale = view.zoom;
     const baseSize = existing?.size ?? textSize;
     // New text stores the layer's draw color; the editor shows the on-screen color.
@@ -473,21 +490,26 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     editingTextId = existing?.id ?? null;
     selectedIds = existing ? [existing.id] : [];
     redraw();
+    const openedAnchor = { x: canvas.offsetLeft + logicalToView(view, at).x, y: canvas.offsetTop + logicalToView(view, at).y };
     textEditor.open({
       runs: existing ? textItemRuns(existing) : [],
       baseSize,
-      center: { x: canvas.offsetLeft + logicalToView(view, at).x, y: canvas.offsetTop + logicalToView(view, at).y },
+      anchor: openedAnchor,
+      align: existing ? canvasTextAlign(existing) : textAlign,
       scale,
+      rotation: existing?.rotation ?? rotation,
       color: displayColor,
       font,
       onSelectionSize: (size) => toolbarHandles.fontSize?.setValue(size),
-      onClose: (runs) => {
+      onClose: ({ runs, align, anchor }) => {
         editingTextId = null;
         const before = cloneDrawing(drawing);
         const fields = runs.length > 0 ? runsToTextFields(runs) : null;
+        // Realigning while editing slides the anchor on screen; the same slide in logical units.
+        const placed = { x: at.x + (anchor.x - openedAnchor.x) / scale, y: at.y + (anchor.y - openedAnchor.y) / scale };
         const withFields = (item: CanvasTextItem): CanvasTextItem => {
           const { sizes: _previous, ...rest } = item;
-          return { ...rest, text: fields!.text, size: fields!.size, ...(fields!.sizes ? { sizes: fields!.sizes } : {}) };
+          return withCanvasTextAlign({ ...rest, at: placed, text: fields!.text, size: fields!.size, ...(fields!.sizes ? { sizes: fields!.sizes } : {}) }, align);
         };
         if (existing) {
           const layer = drawing.layers.find((candidate) => candidate.items.some((item) => item.kind === 'text' && item.id === existing.id)) ?? activeLayer();
@@ -502,7 +524,7 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
           redraw();
           return;
         }
-        const item = withFields({ kind: 'text', id: newItemId('text'), text: '', at, size: baseSize, color, font });
+        const item = withFields(withItemRotation({ kind: 'text', id: newItemId('text'), text: '', at, size: baseSize, color, font }, rotation));
         showDrawing(withCanvasLayerItems(drawing, layer.id, [...layer.items, item]));
         commit('Add text', before);
         select([item.id]);
@@ -569,6 +591,7 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
       tool: activeTool,
       lineStyle,
       textSize,
+      textAlign,
       view,
       viewAutomatic,
       activeLayerId,
@@ -680,6 +703,7 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
       tool: activeTool,
       lineStyle,
       textSize,
+      textAlign,
       // Selected items in their on-screen colors, matching the picker.
       selection: selectedItems().map((item) => ({ ...item, color: toStoredColor(item.color, layerIdOfItem(item.id)) })),
     }, {
@@ -715,6 +739,13 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
         } else {
           textSize = size;
         }
+        saveUiState();
+      },
+      setTextAlign: (align) => {
+        textAlign = align;
+        if (textEditor.isOpen()) textEditor.applyAlign(align);
+        else if (selectedItems().some((item) => item.kind === 'text')) styleSelected({ align });
+        toolbarHandles.textAlign?.setValue(align);
         saveUiState();
       },
       styleSelected,
@@ -795,8 +826,9 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     toDataURL: (type, quality) => canvas.toDataURL(type, quality),
     toClientPoint(point) {
       const bounds = canvas.getBoundingClientRect();
+      const cssZoom = getElementCssZoom(canvas);
       const local = logicalToView(view, point);
-      return { x: bounds.left + local.x, y: bounds.top + local.y };
+      return { x: bounds.left + local.x * cssZoom, y: bounds.top + local.y * cssZoom };
     },
   };
   root.hvyCanvas = api;
@@ -823,15 +855,25 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     },
     pointFromEvent: (event) => {
       const bounds = canvas.getBoundingClientRect();
-      return viewToLogical(view, { x: event.clientX - bounds.left, y: event.clientY - bounds.top });
+      const cssZoom = getElementCssZoom(canvas);
+      return viewToLogical(view, {
+        x: toLocalCssPx(event.clientX - bounds.left, cssZoom),
+        y: toLocalCssPx(event.clientY - bounds.top, cssZoom),
+      });
     },
     unitsPerPixel,
     color: drawColor,
     strokeWidth: () => config().strokeWidth,
     lineStyle: () => lineStyle,
     textSize: () => textSize,
+    textAlign: () => textAlign,
     editText,
     isEditingText: () => textEditor.isOpen(),
+    handleMode: () => handleMode,
+    toggleHandleMode: () => {
+      handleMode = handleMode === 'resize' ? 'rotate' : 'resize';
+      redraw();
+    },
     stopEditingText: () => textEditor.close(),
     newItemId,
   });
@@ -877,11 +919,12 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     }
     const { strokeWidth } = config();
     const bounds = canvas.getBoundingClientRect();
+    const cssZoom = getElementCssZoom(canvas);
     const diameter = Math.max(2, strokeWidth * view.zoom);
     cursorPreview.hidden = false;
     cursorPreview.style.width = `${diameter}px`;
     cursorPreview.style.height = `${diameter}px`;
-    cursorPreview.style.transform = `translate(${event.clientX - bounds.left - diameter / 2}px, ${event.clientY - bounds.top - diameter / 2}px)`;
+    cursorPreview.style.transform = `translate(${toLocalCssPx(event.clientX - bounds.left, cssZoom) - diameter / 2}px, ${toLocalCssPx(event.clientY - bounds.top, cssZoom) - diameter / 2}px)`;
     cursorPreview.classList.toggle('is-eraser', tool === 'eraser');
   };
   canvas.addEventListener('pointerenter', updateCursorPreview);

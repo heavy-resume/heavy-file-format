@@ -1,18 +1,24 @@
 import type { CanvasBrushItem, CanvasDash, CanvasDrawing, CanvasFillItem, CanvasItem, CanvasLayerFilter, CanvasPoint, CanvasShapeItem, CanvasTextItem } from './canvas-drawing-format';
-import { boxHandles, itemBounds, type CanvasBounds } from './canvas-selection';
-import { CANVAS_TEXT_LINE_HEIGHT, lineEndStrokes, linePath, shapeBounds, shapeHandles } from './canvas-shapes';
+import { canvasTextAlign, canvasTextAnchorFraction } from './canvas-drawing-format';
+import { itemRotation, rotationCenter, type CanvasRotatableItem } from './canvas-rotation';
+import { frameCenter, frameHandles, frameRotateHandles, itemBounds, type CanvasBounds, type CanvasSelectionFrame } from './canvas-selection';
+import { CANVAS_TEXT_LINE_HEIGHT, lineEndStrokes, linePath, shapeBounds, shapeHandles, textBounds } from './canvas-shapes';
 import { runsToLines, textItemRuns } from './canvas-text-runs';
 
 // Painting shared by the live surface and static image export. Callers set
 // the context transform so drawing happens in logical canvas units.
+
+export type CanvasHandleMode = 'resize' | 'rotate';
 
 export interface CanvasOverlay {
   // Selected items; each gets an outline.
   selected: CanvasItem[];
   // A single selected line shows its end and curve handles instead of a box.
   selectedLine: CanvasShapeItem | null;
-  // The selection box with resize handles, when the selection is not a single line.
-  selectionBox: CanvasBounds | null;
+  // The box the selection is adjusted by, when the selection is not a single line in resize mode.
+  selectionFrame: CanvasSelectionFrame | null;
+  // Whether the frame's handles resize the selection or turn it.
+  handleMode: CanvasHandleMode;
   hovered: CanvasItem | null;
   marquee: CanvasBounds | null;
   guides: { x: number | null; y: number | null };
@@ -148,8 +154,19 @@ function drawBrush(context: CanvasRenderingContext2D, stroke: CanvasBrushItem): 
   context.restore();
 }
 
+// Turns the context around the item's center by its rotation; callers restore.
+function applyItemRotation(context: CanvasRenderingContext2D, item: CanvasItem): void {
+  const rotation = itemRotation(item);
+  if (rotation === 0) return;
+  const center = rotationCenter(item as CanvasRotatableItem);
+  context.translate(center.x, center.y);
+  context.rotate((rotation * Math.PI) / 180);
+  context.translate(-center.x, -center.y);
+}
+
 function drawShape(context: CanvasRenderingContext2D, shape: CanvasShapeItem): void {
   context.save();
+  applyItemRotation(context, shape);
   applyStrokeStyle(context, shape.color, shape.width, shape.dash);
   const { left, top, right, bottom } = shapeBounds(shape);
   context.beginPath();
@@ -167,10 +184,15 @@ function drawShape(context: CanvasRenderingContext2D, shape: CanvasShapeItem): v
   for (const end of lineEndStrokes(shape)) drawBrush(context, { kind: 'brush', ...end, color: shape.color });
 }
 
-// Lines are laid out from their sized runs and centered on `at`; each line is
-// as tall as its largest size, and runs on a line share one baseline.
-function drawText(context: CanvasRenderingContext2D, item: CanvasTextItem): void {
-  const lines = runsToLines(textItemRuns(item)).map((segments) => {
+interface CanvasTextLine {
+  segments: Array<{ text: string; size: number; width: number }>;
+  maxSize: number;
+  width: number;
+}
+
+// Lines measured from their sized runs; each line is as tall as its largest size.
+function layoutTextLines(context: CanvasRenderingContext2D, item: CanvasTextItem): CanvasTextLine[] {
+  return runsToLines(textItemRuns(item)).map((segments) => {
     const maxSize = segments.length > 0 ? Math.max(...segments.map((segment) => segment.size)) : item.size;
     const measured = segments.map((segment) => {
       context.font = `${segment.size}px ${item.font}`;
@@ -178,8 +200,26 @@ function drawText(context: CanvasRenderingContext2D, item: CanvasTextItem): void
     });
     return { segments: measured, maxSize, width: measured.reduce((total, segment) => total + segment.width, 0) };
   });
+}
+
+let measureContext: CanvasRenderingContext2D | null = null;
+
+// The drawn width of the text block, its widest line.
+export function measureCanvasTextWidth(item: CanvasTextItem): number {
+  measureContext ??= document.createElement('canvas').getContext('2d');
+  if (!measureContext) return 0;
+  return Math.max(0, ...layoutTextLines(measureContext, item).map((line) => line.width));
+}
+
+// Each line lines up on `at` by the item's alignment (its left end, center,
+// or right end), runs on a line share one baseline, and the block is centered
+// vertically on `at`.
+function drawText(context: CanvasRenderingContext2D, item: CanvasTextItem): void {
+  const lines = layoutTextLines(context, item);
+  const anchor = canvasTextAnchorFraction(canvasTextAlign(item));
   const totalHeight = lines.reduce((total, line) => total + line.maxSize * CANVAS_TEXT_LINE_HEIGHT, 0);
   context.save();
+  applyItemRotation(context, item);
   context.fillStyle = item.color;
   context.textAlign = 'left';
   context.textBaseline = 'alphabetic';
@@ -188,7 +228,7 @@ function drawText(context: CanvasRenderingContext2D, item: CanvasTextItem): void
     const lineHeight = line.maxSize * CANVAS_TEXT_LINE_HEIGHT;
     // Baseline sits so the line's largest glyphs are vertically centered in the line box.
     const baseline = top + (lineHeight - line.maxSize) / 2 + line.maxSize * 0.8;
-    let x = item.at.x - line.width / 2;
+    let x = item.at.x - line.width * anchor;
     for (const segment of line.segments) {
       context.font = `${segment.size}px ${item.font}`;
       context.fillText(segment.text, x, baseline);
@@ -263,18 +303,23 @@ export function paintCanvasOverlay(context: CanvasRenderingContext2D, overlay: C
   }
   context.setLineDash([5 * unit, 4 * unit]);
   for (const item of overlay.selected) outlineItem(context, item, unit);
-  const box = overlay.selectionBox;
-  if (box && overlay.selected.length > 1) {
+  const frame = overlay.selectionFrame;
+  if (frame && overlay.selected.length > 1) {
+    const { box } = frame;
     context.strokeRect(box.left - 6 * unit, box.top - 6 * unit, box.right - box.left + 12 * unit, box.bottom - box.top + 12 * unit);
   }
   context.setLineDash([]);
-  const handles = overlay.selectedLine ? shapeHandles(overlay.selectedLine) : box ? boxHandles(box) : [];
-  for (const { handle, point } of handles) {
-    context.beginPath();
-    context.arc(point.x, point.y, (handle === 'control' ? 5 : 4.5) * unit, 0, Math.PI * 2);
-    context.fillStyle = handle === 'control' ? overlay.accentColor : overlay.surfaceColor;
-    context.fill();
-    context.stroke();
+  if (frame && overlay.handleMode === 'rotate') {
+    for (const { point } of frameRotateHandles(frame)) paintRotateHandle(context, point, frameCenter(frame), overlay, unit);
+  } else {
+    const handles = overlay.selectedLine ? shapeHandles(overlay.selectedLine) : frame ? frameHandles(frame) : [];
+    for (const { handle, point } of handles) {
+      context.beginPath();
+      context.arc(point.x, point.y, (handle === 'control' ? 5 : 4.5) * unit, 0, Math.PI * 2);
+      context.fillStyle = handle === 'control' ? overlay.accentColor : overlay.surfaceColor;
+      context.fill();
+      context.stroke();
+    }
   }
   if (overlay.marquee) {
     const { left, top, right, bottom } = overlay.marquee;
@@ -300,15 +345,49 @@ export function paintCanvasOverlay(context: CanvasRenderingContext2D, overlay: C
   context.restore();
 }
 
+// A rotate handle: an accent disc with a curved arrow, at a frame corner.
+// The arrow's arc faces away from the frame's center.
+function paintRotateHandle(context: CanvasRenderingContext2D, point: CanvasPoint, center: CanvasPoint, overlay: CanvasOverlay, unit: number): void {
+  const outward = Math.atan2(point.y - center.y, point.x - center.x);
+  const radius = 3.2 * unit;
+  const start = outward - Math.PI * 0.6;
+  const end = outward + Math.PI * 0.6;
+  context.save();
+  context.beginPath();
+  context.arc(point.x, point.y, 7 * unit, 0, Math.PI * 2);
+  context.fillStyle = overlay.accentColor;
+  context.fill();
+  context.strokeStyle = overlay.surfaceColor;
+  context.fillStyle = overlay.surfaceColor;
+  context.lineWidth = 1.4 * unit;
+  context.lineCap = 'round';
+  context.beginPath();
+  context.arc(point.x, point.y, radius, start, end);
+  context.stroke();
+  const tip = { x: point.x + Math.cos(end) * radius, y: point.y + Math.sin(end) * radius };
+  const along = end + Math.PI / 2;
+  const head = 2.2 * unit;
+  context.beginPath();
+  context.moveTo(tip.x + Math.cos(along) * head, tip.y + Math.sin(along) * head);
+  context.lineTo(tip.x + Math.cos(along + 2.3) * head, tip.y + Math.sin(along + 2.3) * head);
+  context.lineTo(tip.x + Math.cos(along - 2.3) * head, tip.y + Math.sin(along - 2.3) * head);
+  context.closePath();
+  context.fill();
+  context.restore();
+}
+
 function outlineItem(context: CanvasRenderingContext2D, item: CanvasItem, unit: number): void {
   if (item.kind === 'shape' && item.shape === 'line') {
     strokePolyline(context, linePath(item));
     return;
   }
-  const bounds = itemBounds(item);
+  const bounds = item.kind === 'text' ? textBounds(item) : item.kind === 'shape' ? shapeBounds(item) : itemBounds(item);
   if (!bounds) return;
   const pad = item.kind === 'shape' ? 0 : 4 * unit;
+  context.save();
+  applyItemRotation(context, item);
   context.strokeRect(bounds.left - pad, bounds.top - pad, bounds.right - bounds.left + 2 * pad, bounds.bottom - bounds.top + 2 * pad);
+  context.restore();
 }
 
 // The editor's artboard: surface color with an optional grid, in logical units.

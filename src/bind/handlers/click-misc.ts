@@ -1,4 +1,5 @@
 import { listValueKindForElement } from '../../sort-values';
+import { getElementCssZoom, getLocalBoundingClientRect, getLocalViewportBounds } from '../../css-zoom';
 import { state, getRenderApp, closeAiEditPopover, completePendingRichAnnotation, handleRichEditorClick, handleRichEditorPointerDown, refreshRichToolbarState } from './_imports';
 import { applyInlineAnswerTypeChoice } from '../../block-ops';
 import { dismissSidebarHelpBalloon } from '../../sidebar-help';
@@ -270,17 +271,19 @@ function placeComponentPicker(picker: HTMLElement): void {
   }
   picker.style.removeProperty('--component-picker-shift');
   picker.style.removeProperty('--component-picker-shift-y');
+  const zoom = getElementCssZoom(picker);
+  const viewport = getLocalViewportBounds(zoom);
   const padding = 8;
   const scrollSurface = picker.closest<HTMLElement>('.editor-tree, .editor-sidebar-panel, .modal-panel');
-  const surfaceRect = scrollSurface?.getBoundingClientRect();
+  const surfaceRect = scrollSurface ? getLocalBoundingClientRect(scrollSurface, zoom) : undefined;
   const leftEdge = Math.max(padding, surfaceRect ? surfaceRect.left + padding : padding);
-  const rightEdge = Math.min(window.innerWidth - padding, surfaceRect ? surfaceRect.right - padding : window.innerWidth - padding);
+  const rightEdge = Math.min(viewport.width - padding, surfaceRect ? surfaceRect.right - padding : viewport.width - padding);
   const topEdge = Math.max(padding, surfaceRect ? surfaceRect.top + padding : padding);
-  const bottomEdge = Math.min(window.innerHeight - padding, surfaceRect ? surfaceRect.bottom - padding : window.innerHeight - padding);
+  const bottomEdge = Math.min(viewport.height - padding, surfaceRect ? surfaceRect.bottom - padding : viewport.height - padding);
   // Constrain the menu to its visible surface before measuring overflow. Shifting
   // alone cannot fit a submenu wider than an embedded editor or phone preview.
   picker.style.setProperty('--component-picker-available-width', `${Math.max(0, rightEdge - leftEdge)}px`);
-  const rect = popover.getBoundingClientRect();
+  const rect = getLocalBoundingClientRect(popover, zoom);
   const overflowLeft = leftEdge - rect.left;
   const overflowRight = rect.right - rightEdge;
   const overflowTop = topEdge - rect.top;

@@ -1,4 +1,5 @@
 import type { CanvasPoint } from './canvas-drawing-format';
+import { getElementCssZoom, toLocalCssPx } from '../../css-zoom';
 import { canvasCollapseIcon, canvasExpandIcon } from './canvas-icons';
 
 // The editor shows the artboard (the canvas's width x height, in CSS pixels at
@@ -105,7 +106,8 @@ export function attachCanvasViewport(host: CanvasViewportHost): { controls: HTML
 
   const anchorFromClient = (clientX: number, clientY: number): CanvasPoint => {
     const rect = surface.getBoundingClientRect();
-    return { x: clientX - rect.left, y: clientY - rect.top };
+    const cssZoom = getElementCssZoom(surface);
+    return { x: toLocalCssPx(clientX - rect.left, cssZoom), y: toLocalCssPx(clientY - rect.top, cssZoom) };
   };
 
   // WebKit (Safari, WKWebView in Tauri) reports trackpad pinches as gesture
@@ -206,7 +208,12 @@ export function attachCanvasViewport(host: CanvasViewportHost): { controls: HTML
     if (!panDrag || event.pointerId !== panDrag.pointerId) return;
     event.stopImmediatePropagation();
     const { zoom, panX, panY } = panDrag.view;
-    host.setView({ zoom, panX: panX - (event.clientX - panDrag.clientX) / zoom, panY: panY - (event.clientY - panDrag.clientY) / zoom }, false);
+    const cssZoom = getElementCssZoom(surface);
+    host.setView({
+      zoom,
+      panX: panX - toLocalCssPx(event.clientX - panDrag.clientX, cssZoom) / zoom,
+      panY: panY - toLocalCssPx(event.clientY - panDrag.clientY, cssZoom) / zoom,
+    }, false);
   }, { capture: true });
   const endPan = (event: PointerEvent) => {
     if (!panDrag || event.pointerId !== panDrag.pointerId) return;

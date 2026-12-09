@@ -321,8 +321,13 @@
   cursor: move;
 }
 
-/* Line style: start head, body, and end head as one joined pill. */
-.hvy-document .hvy-canvas-line-style {
+/* Over a rotate handle: a curved-arrow cursor drawn like the system cursors. */
+.hvy-document .hvy-canvas-surface.is-select-tool.is-over-rotate-handle {
+  cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><path d='M19 12a7 7 0 1 1-2.05-4.95' fill='none' stroke='white' stroke-width='5' stroke-linecap='round'/><path d='M19 12a7 7 0 1 1-2.05-4.95' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'/><path d='M20.5 3.5v6h-6z' fill='black' stroke='white' stroke-width='1.2' stroke-linejoin='round'/></svg>") 12 12, grab;
+}
+
+/* Segmented pill: joined toggle segments (line style, text alignment). */
+.hvy-document .hvy-canvas-segmented {
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--hvy-border);
@@ -331,36 +336,36 @@
   overflow: hidden;
 }
 
-.hvy-document .hvy-canvas-line-style .hvy-canvas-line-segment {
+.hvy-document .hvy-canvas-segmented .hvy-canvas-segment {
   border: 0;
   border-radius: 0;
   color: var(--hvy-text);
   transition: background 140ms ease, color 140ms ease;
 }
 
-.hvy-document .hvy-canvas-line-style .hvy-canvas-line-segment + .hvy-canvas-line-segment {
+.hvy-document .hvy-canvas-segmented .hvy-canvas-segment + .hvy-canvas-segment {
   border-left: 1px solid var(--hvy-border);
 }
 
-.hvy-document .hvy-canvas-line-style .hvy-canvas-line-segment.is-body {
+.hvy-document .hvy-canvas-segmented .hvy-canvas-segment.is-body {
   width: 2.8rem;
 }
 
-.hvy-document .hvy-canvas-line-style .hvy-canvas-line-segment svg {
+.hvy-document .hvy-canvas-segmented .hvy-canvas-segment svg {
   width: 1.3rem;
   height: 1.3rem;
 }
 
-.hvy-document .hvy-canvas-line-style .hvy-canvas-line-segment.is-body svg {
+.hvy-document .hvy-canvas-segmented .hvy-canvas-segment.is-body svg {
   width: 1.9rem;
 }
 
-.hvy-document .hvy-canvas-line-style .hvy-canvas-line-segment.is-active {
+.hvy-document .hvy-canvas-segmented .hvy-canvas-segment.is-active {
   color: var(--hvy-accent-1);
   background: color-mix(in srgb, var(--hvy-accent-1) 14%, var(--hvy-surface));
 }
 
-.hvy-document .hvy-canvas-line-style .hvy-canvas-line-segment:hover {
+.hvy-document .hvy-canvas-segmented .hvy-canvas-segment:hover {
   color: var(--hvy-text);
   background: color-mix(in srgb, var(--hvy-accent-1) 8%, var(--hvy-surface));
 }
@@ -505,12 +510,13 @@
   min-width: 1.5rem;
   min-height: 1.2em;
   padding: 0.15rem 0.35rem;
-  transform: translate(-50%, -50%);
+  /* The anchored side of the text sits on the anchor and turns around it. */
+  transform: translate(calc(-1 * var(--hvy-canvas-text-anchor-x)), -50%) rotate(var(--hvy-canvas-text-rotation));
+  transform-origin: var(--hvy-canvas-text-anchor-x) 50%;
   border: 1px dashed var(--hvy-accent-1);
   border-radius: 0.35rem;
   background: color-mix(in srgb, var(--hvy-surface) 70%, transparent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--hvy-focus-ring) 60%, transparent);
-  text-align: center;
   white-space: pre;
   outline: none;
   cursor: text;

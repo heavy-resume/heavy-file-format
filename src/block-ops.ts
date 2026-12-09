@@ -13,6 +13,7 @@ import { findReusableOwner, syncReusableTemplateForBlock } from './reusable';
 import { normalizeXrefTarget, getXrefTargetOptions, isXrefTargetValid, isXrefTargetAvailable, applyXrefTargetDefaults, getEffectiveXrefTargetTagFilter } from './xref-ops';
 import { getTableColumnProperties, getTableColumns, isEmptyTableRow, pruneEmptyKeyboardInsertedTableRows, setTableColumnProperties, setTableColumns } from './table-ops';
 import { coerceGridColumns, coerceGridStackWidth, DEFAULT_GRID_STACK_WIDTH } from './grid-ops';
+import { getElementCssZoom, getLocalBoundingClientRect } from './css-zoom';
 import { applyMobileAltAdjustment, getRichEditorSerializableHtml, normalizeEditorMarkdownWhitespace, normalizeInlineAnswerControls, normalizeMarkdownLists, markdownToEditorHtml as renderMarkdownToEditorHtml, removeNonTextContentFromRichEditor, turndown } from './markdown';
 import { applyCodeIndentation } from './code-indentation';
 import { renderAddComponentPicker } from './editor/component-picker';
@@ -3157,10 +3158,12 @@ function updateInlineAnswerModeSwitch(shell: HTMLElement | null, selectedInput: 
   }
   // Unhide before measuring: a hidden control has no height to clamp against.
   control.hidden = false;
-  const shellRect = shell?.getBoundingClientRect();
-  const anchorRect = (row ?? input).getBoundingClientRect();
+  const zoom = getElementCssZoom(control);
+  const shellRect = shell ? getLocalBoundingClientRect(shell, zoom) : undefined;
+  const anchorRect = getLocalBoundingClientRect(row ?? input, zoom);
   if (shellRect) {
-    const maxTop = Math.max(0, shellRect.height - control.offsetHeight);
+    const controlRect = getLocalBoundingClientRect(control, zoom);
+    const maxTop = Math.max(0, shellRect.height - controlRect.height);
     control.style.top = `${Math.min(Math.max(0, anchorRect.top - shellRect.top), maxTop)}px`;
   }
 }

@@ -8,6 +8,7 @@ import { createBlankDocument } from './document-factory';
 import { getRefreshReaderBlock, getRefreshReaderPanels, getRefreshReaderSection, getRenderApp, type ReaderPanelRefreshSurface } from './state';
 import { clearChatConversation } from './chat/chat';
 import { serializeDocument } from './serialization';
+import { getElementCssZoom, getLocalBoundingClientRect } from './css-zoom';
 import { saveSessionState } from './state-persistence';
 import { createDefaultSearchState } from './search/state';
 import { restoreVirtualizedBlock, restoreVirtualizedSection } from './section-virtualizer';
@@ -291,10 +292,12 @@ function scrollReaderTargetIntoView(target: HTMLElement, onRevealed?: (error?: E
         });
         return;
       }
-      const containerRect = container.getBoundingClientRect();
+      const zoom = getElementCssZoom(container);
+      const localTargetRect = getLocalBoundingClientRect(target, zoom);
+      const containerRect = getLocalBoundingClientRect(container, zoom);
       const containerCenter = containerRect.top + containerRect.height / 2;
       container.scrollTo({
-        top: Math.max(0, container.scrollTop + targetRect.top - containerCenter),
+        top: Math.max(0, container.scrollTop + localTargetRect.top - containerCenter),
         behavior: onRevealed ? 'instant' : 'smooth',
       });
       return;

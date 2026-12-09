@@ -2,6 +2,7 @@ import './graph.css';
 
 import { closeIcon } from '../icons';
 import { escapeHtml } from '../utils';
+import { getElementCssZoom, getLocalBoundingClientRect } from '../css-zoom';
 import { createBuiltInPluginMetadata, GRAPH_PLUGIN_ID } from './registry';
 import type { HvyPlugin, HvyPluginContext, HvyPluginFactory, HvyPluginInstance } from './types';
 import graphDocumentation from './graph.about.txt?raw';
@@ -23,7 +24,7 @@ type ChartInstance = InstanceType<ChartModule['Chart']>;
 
 let chartModulePromise: Promise<ChartModule> | null = null;
 
-function loadChartModule(): Promise<ChartModule> {
+export function loadChartModule(): Promise<ChartModule> {
   chartModulePromise ??= import('chart.js/auto');
   return chartModulePromise;
 }
@@ -95,6 +96,43 @@ function renderExpandedChartFrame(config: GraphConfig): string {
 function renderEmpty(): string {
   return '<div class="hvy-graph-empty">Add CSV data to render a graph.</div>';
 }
+
+// Chart.js computes hover coordinates using offsetX/offsetY and getBoundingClientRect()
+// without accounting for ancestor CSS zoom, shifting pointer hits rightward/downward
+// by the zoom factor. Re-project viewport pointer coordinates into chart pixel space.
+const zoomNormalizedEventPlugin = {
+  id: 'hvyZoomNormalizedEvent',
+  beforeEvent(
+    chart: {
+      canvas: HTMLCanvasElement;
+      width: number;
+      height: number;
+      isPointInArea: (point: { x: number; y: number }) => boolean;
+    },
+    args: {
+      event: { x: number | null; y: number | null; native: Event | null };
+      inChartArea: boolean;
+    },
+  ) {
+    const { event } = args;
+    const native = event.native;
+    if (!native || chart.canvas.closest('.is-rotated')) return;
+    if (getElementCssZoom(chart.canvas) === 1) return;
+    const touch = 'touches' in native && (native as TouchEvent).touches.length > 0
+      ? (native as TouchEvent).touches[0]
+      : null;
+    const clientX = touch ? touch.clientX : 'clientX' in native ? (native as MouseEvent).clientX : Number.NaN;
+    const clientY = touch ? touch.clientY : 'clientY' in native ? (native as MouseEvent).clientY : Number.NaN;
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
+    const rect = chart.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0 || chart.width <= 0 || chart.height <= 0) return;
+    const x = ((clientX - rect.left) / rect.width) * chart.width;
+    const y = ((clientY - rect.top) / rect.height) * chart.height;
+    event.x = x;
+    event.y = y;
+    args.inChartArea = chart.isPointInArea({ x, y });
+  },
+};
 
 // Remounts (view switches, undo, full rerenders) create a fresh chart for a graph the reader
 // has already watched animate in; those draw at rest instead of replaying the entrance.
@@ -196,7 +234,7 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     }
     const theme = readGraphTheme(root);
     const styledData = styleGraphChartData(builtData, config, theme);
-    const frameRect = canvas.parentElement?.getBoundingClientRect() ?? canvas.getBoundingClientRect();
+    const frameRect = getLocalBoundingClientRect(canvas.parentElement ?? canvas);
     const datasetCount = Array.isArray(builtData.datasets) ? builtData.datasets.length : 0;
     const useExternalLegend = config.legend && shouldCollapseInlineGraphLegend(frameRect.width, frameRect.height, datasetCount);
     const options = buildGraphChartOptions(config, theme, {
@@ -221,7 +259,7 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
       type: config.type,
       data: styledData as never,
       options: animate ? options : { ...options, animation: false },
-      plugins: [overlappedBarDrawOrderPlugin],
+      plugins: [zoomNormalizedEventPlugin, overlappedBarDrawOrderPlugin],
     });
     chartSignature = signature;
     syncExternalGraphLegend(canvas, styledData, useExternalLegend);
@@ -241,7 +279,7 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
       type: config.type,
       data: styleGraphChartData(builtData, config, theme) as never,
       options: buildGraphChartOptions(config, theme),
-      plugins: [overlappedBarDrawOrderPlugin],
+      plugins: [zoomNormalizedEventPlugin, overlappedBarDrawOrderPlugin],
     });
   };
 
@@ -494,12 +532,13 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
 }
 
 function shouldOpenExpandedChart(frame: HTMLElement): boolean {
-  const width = frame.getBoundingClientRect().width;
+  const width = getLocalBoundingClientRect(frame).width;
   return width <= 560 || (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
 }
 
 function configureExpandedChartModal(modal: HTMLElement, mount: HTMLElement): void {
-  const mountRect = mount.getBoundingClientRect();
+  const zoom = getElementCssZoom(modal);
+  const mountRect = getLocalBoundingClientRect(mount, zoom);
   const shouldRotate = mountRect.width <= 560 && mountRect.height > mountRect.width;
   if (!shouldRotate) return;
   const edgeInset = 16;

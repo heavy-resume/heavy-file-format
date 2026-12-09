@@ -1,3 +1,5 @@
+import { getElementCssZoom, getLocalBoundingClientRect } from './css-zoom';
+
 export interface TableColumnTextSample {
   source: HTMLElement;
   text: string;
@@ -20,6 +22,7 @@ export function measureTableColumnTextSamples(
     whiteSpace: 'nowrap',
     pointerEvents: 'none',
   });
+  const zoom = getElementCssZoom(root);
   let width = options.minimum ?? 64;
   for (const sample of samples) {
     const style = getComputedStyle(sample.source);
@@ -27,7 +30,7 @@ export function measureTableColumnTextSamples(
     measurer.style.letterSpacing = style.letterSpacing;
     measurer.textContent = sample.text || ' ';
     root.append(measurer);
-    width = Math.max(width, measurer.getBoundingClientRect().width + sample.padding);
+    width = Math.max(width, getLocalBoundingClientRect(measurer, zoom).width + sample.padding);
     measurer.remove();
   }
   return Math.round(clampTableColumnWidth(width, options.minimum, options.maximum));

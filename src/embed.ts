@@ -734,8 +734,8 @@ function renderApp(options: { runDocumentHooks?: boolean } = {}): void {
   bindUserFileAttachmentLinks(root);
   bindCarouselInteractions(root);
   reconcilePluginMounts(root);
-  syncTextToolbarLayout(root);
   restoreRenderScroll(root, capturedScroll);
+  syncTextToolbarLayout(root);
   virtualizeRenderedSections({
     root,
     materializeSection: (placeholder) => runWithStateRuntime(runtime, () => materializeReaderVirtualSection(placeholder, renderer)),

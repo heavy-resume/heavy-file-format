@@ -5,6 +5,7 @@ import { createBuiltInPluginMetadata, DB_TABLE_PLUGIN_ID, DB_TABLE_PLUGIN_VERSIO
 import { refreshMountedPlugins } from '../mount';
 import { arrowDownIcon, arrowLeftIcon, arrowRightIcon, arrowUpIcon, closeIcon, plusIcon } from '../../icons';
 import { escapeAttr, escapeHtml } from '../../utils';
+import { getElementCssZoom, getLocalBoundingClientRect, toLocalCssPx } from '../../css-zoom';
 import {
   humanizeDbColumnName,
   DEFAULT_DB_TABLE_MAX_COLUMN_WIDTH,
@@ -110,9 +111,10 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     editor.dataset.columnName = columnName;
     editor.innerHTML = `<strong>Edit column header</strong><div class="db-table-column-editor-modes" role="group" aria-label="Column name type"><button type="button" class="ghost${mode === 'display' ? ' is-active' : ''}" data-db-table-column-edit-mode="display">Display</button><button type="button" class="ghost${mode === 'database' ? ' is-active' : ''}" data-db-table-column-edit-mode="database">DB Column</button></div><span>${mode === 'display' ? `Shown to readers · database: ${escapeHtml(columnName)}` : `Stored in the database · display: ${escapeHtml(input.dataset.displayName ?? '')}`}</span>`;
     root.append(editor);
-    const rootBox = root.getBoundingClientRect();
-    const inputBox = input.getBoundingClientRect();
-    const editorBox = editor.getBoundingClientRect();
+    const zoom = getElementCssZoom(editor);
+    const rootBox = getLocalBoundingClientRect(root, zoom);
+    const inputBox = getLocalBoundingClientRect(input, zoom);
+    const editorBox = getLocalBoundingClientRect(editor, zoom);
     editor.style.left = `${Math.max(0, Math.min(inputBox.left - rootBox.left, rootBox.width - editorBox.width))}px`;
     editor.style.top = `${inputBox.bottom - rootBox.top + 6}px`;
     columnEditor = editor;
@@ -324,14 +326,15 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     event.stopPropagation();
     stopColumnResize();
     captureResizeScrollAnchor();
+    const zoom = getElementCssZoom(header);
     const startX = event.clientX;
-    const startWidth = header.getBoundingClientRect().width;
+    const startWidth = getLocalBoundingClientRect(header, zoom).width;
     const maximumWidth = resolveDbTableMaximumColumnWidth(root, ctx.header.get('database_table_max_column_width'));
     let nextWidth = startWidth;
     let moved = false;
     const onPointerMove = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== event.pointerId) return;
-      const delta = moveEvent.clientX - startX;
+      const delta = toLocalCssPx(moveEvent.clientX - startX, zoom);
       if (Math.abs(delta) > 1) moved = true;
       nextWidth = clampTableColumnWidth(startWidth + delta, 64, maximumWidth);
       column.style.width = `${nextWidth}px`;
@@ -656,7 +659,7 @@ function resolveDbTableMaximumColumnWidth(root: HTMLElement, configured: unknown
   probe.className = 'db-table-width-probe';
   probe.style.width = width;
   root.append(probe);
-  const pixels = probe.getBoundingClientRect().width;
+  const pixels = getLocalBoundingClientRect(probe).width;
   probe.remove();
   return Number.isFinite(pixels) && pixels > 0 ? pixels : 640;
 }

@@ -22,8 +22,13 @@ and ordered items. Item kinds:
   control point; startHead/endHead may each be "arrow" or "round" (omit for a
   plain end). Shapes have a dash
   style of solid, dashed, or dotted.
-- text: centered on its "at" point, with a size, color, and font; optional
-  "sizes" ranges give some characters their own font size.
+- text: anchored on its "at" point, with a size, color, and font; optional
+  "sizes" ranges give some characters their own font size. "align" (left,
+  center, or right; center when absent) lines each line up on "at", which is
+  the block's left edge, center, or right edge.
+Text, rect, and ellipse items may carry "rotation": degrees clockwise around
+their center (text's "at", or the box center). Brush strokes and lines have no
+rotation field; rotating them rotates their points.
 
 The eraser only affects the active layer and is not stored as its own item:
 it cuts brush paths into their remaining pieces, turns a touched shape into
@@ -36,7 +41,12 @@ In the editor, a newly drawn shape or text stays selected for adjustment. The
 Select tool picks existing brush strokes, shapes, and text (click, Shift-click,
 or drag a selection box) on every selected layer; the selection can be moved,
 scaled by its box handles, restyled, nudged with arrow keys, or deleted. A
-single line or arrow shows end and curve handles instead of a box. Clicking a
+single line or arrow shows end and curve handles instead of a box. Double-clicking
+the selection switches its handles between resizing and rotating (Shift snaps
+to 15 degrees); double-clicking inside text edits it instead, while its outline
+toggles. A single text, rect, or ellipse keeps its handles on its rotated box. The Align
+control sets the alignment of the text being edited or the selected text
+without moving the block, and new text uses the last alignment picked. Clicking a
 layer row makes it the draw layer, where new drawing goes; Shift-click adds a
 layer to the selection or isolates a selected one. Moving and drawing snap to
 the edges, centers, and ends of other items; hold Cmd or Alt to place freely.

@@ -1,4 +1,4 @@
-import type { CanvasPoint } from './canvas-drawing-format';
+import { canvasTextAnchorFraction, type CanvasPoint, type CanvasTextAlign } from './canvas-drawing-format';
 import { CANVAS_TEXT_LINE_HEIGHT } from './canvas-shapes';
 import { applySizeToRuns, sizeAtOffset, type CanvasTextRun } from './canvas-text-runs';
 
@@ -13,15 +13,25 @@ export interface CanvasTextEditorSession {
   runs: CanvasTextRun[];
   // Size for typing into empty text.
   baseSize: number;
-  // Text center in CSS pixels relative to the canvas frame.
-  center: CanvasPoint;
+  // The text's anchor (see CanvasTextItem.at) in CSS pixels relative to the canvas frame.
+  anchor: CanvasPoint;
+  align: CanvasTextAlign;
   // CSS pixels per logical canvas unit.
   scale: number;
+  // Degrees clockwise, matching the text item.
+  rotation: number;
   color: string;
   font: string;
   // Reports the size at the caret or selection start, for the toolbar.
   onSelectionSize(size: number): void;
-  onClose(runs: CanvasTextRun[]): void;
+  onClose(result: CanvasTextEditorResult): void;
+}
+
+export interface CanvasTextEditorResult {
+  runs: CanvasTextRun[];
+  align: CanvasTextAlign;
+  // Where the anchor ended up, in the same frame pixels as the session's anchor.
+  anchor: CanvasPoint;
 }
 
 export interface CanvasTextEditor {
@@ -31,6 +41,8 @@ export interface CanvasTextEditor {
   isOpen(): boolean;
   // Sets the size of the selected characters, or of all text when nothing is selected.
   applySize(size: number): void;
+  // Realigns the lines, keeping the block in place.
+  applyAlign(align: CanvasTextAlign): void;
 }
 
 export function createCanvasTextEditor(frame: HTMLElement): CanvasTextEditor {
@@ -127,6 +139,25 @@ export function createCanvasTextEditor(frame: HTMLElement): CanvasTextEditor {
     selection?.addRange(range);
   };
 
+  // The editor's text area: its inner width, and how far it starts in from the box edge.
+  const contentInsets = () => {
+    const style = getComputedStyle(editor!);
+    const start = parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
+    const end = parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth);
+    return { start, end, width: editor!.offsetWidth - start - end };
+  };
+
+  // Puts the editor's anchored side of its text on the anchor; it turns around that point.
+  const place = () => {
+    if (!editor || !session) return;
+    const { start, end } = contentInsets();
+    const anchorX = { left: `${start}px`, center: '50%', right: `calc(100% - ${end}px)` }[session.align];
+    editor.style.left = `${session.anchor.x}px`;
+    editor.style.top = `${session.anchor.y}px`;
+    editor.style.textAlign = session.align;
+    editor.style.setProperty('--hvy-canvas-text-anchor-x', anchorX);
+  };
+
   const onSelectionChange = () => {
     const selection = window.getSelection();
     if (!editor || !session || !selection || selection.rangeCount === 0) return;
@@ -156,7 +187,7 @@ export function createCanvasTextEditor(frame: HTMLElement): CanvasTextEditor {
     document.removeEventListener('pointerdown', onOutsideInteraction, true);
     document.removeEventListener('focusin', onOutsideInteraction, true);
     closing.remove();
-    current.onClose(runs);
+    current.onClose({ runs, align: current.align, anchor: current.anchor });
   }
 
   return {
@@ -171,8 +202,7 @@ export function createCanvasTextEditor(frame: HTMLElement): CanvasTextEditor {
       editor.setAttribute('role', 'textbox');
       editor.setAttribute('aria-multiline', 'true');
       editor.setAttribute('aria-label', 'Canvas text');
-      editor.style.left = `${next.center.x}px`;
-      editor.style.top = `${next.center.y}px`;
+      editor.style.setProperty('--hvy-canvas-text-rotation', `${next.rotation}deg`);
       editor.style.lineHeight = String(CANVAS_TEXT_LINE_HEIGHT);
       editor.style.fontFamily = next.font;
       editor.style.color = next.color;
@@ -195,6 +225,7 @@ export function createCanvasTextEditor(frame: HTMLElement): CanvasTextEditor {
       editor.addEventListener('pointerdown', (event) => event.stopPropagation());
       editor.addEventListener('click', (event) => event.stopPropagation());
       frame.appendChild(editor);
+      place();
       document.addEventListener('selectionchange', onSelectionChange);
       document.addEventListener('pointerdown', onOutsideInteraction, true);
       document.addEventListener('focusin', onOutsideInteraction, true);
@@ -217,6 +248,16 @@ export function createCanvasTextEditor(frame: HTMLElement): CanvasTextEditor {
       editor.focus({ preventScroll: true });
       restoreSelection(start, end);
       session.onSelectionSize(size);
+    },
+    applyAlign(align) {
+      if (!editor || !session || align === session.align) return;
+      const slide = (canvasTextAnchorFraction(align) - canvasTextAnchorFraction(session.align)) * contentInsets().width;
+      const radians = (session.rotation * Math.PI) / 180;
+      session.anchor = { x: session.anchor.x + slide * Math.cos(radians), y: session.anchor.y + slide * Math.sin(radians) };
+      session.align = align;
+      place();
+      editor.focus({ preventScroll: true });
+      restoreSelection(savedSelection.start, savedSelection.end);
     },
   };
 }

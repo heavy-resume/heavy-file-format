@@ -6,6 +6,7 @@ import { getImageAttachment, getImageAttachmentId, listImageFilenames, removeAtt
 import { ensureDocumentAttachmentStore, getAttachmentDescriptors, normalizeAttachmentBytes, type AttachmentStore, type HvyAttachmentHostAdapter } from '../../../attachment-store';
 import { state, getRefreshEditorSection, getRefreshReaderPanels, getRenderApp } from '../../../state';
 import { sanitizeInlineCss } from '../../../css-sanitizer';
+import { getElementCssZoom, getLocalBoundingClientRect } from '../../../css-zoom';
 import { findBlockByIds } from '../../../block-ops';
 import { recordHistory } from '../../../history';
 import { syncReusableTemplateForBlock } from '../../../reusable';
@@ -556,13 +557,28 @@ export function initializeImageAttachmentPickers(
       update();
     });
     if (typeof ResizeObserver !== 'undefined') {
+      let resizeFrame: number | null = null;
       stateForPicker.observer = new ResizeObserver(() => {
         if (!shell.isConnected) {
+          if (resizeFrame !== null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(resizeFrame);
+            resizeFrame = null;
+          }
           stateForPicker.observer?.disconnect();
           stateForPicker.observer = null;
           return;
         }
-        if (!stateForPicker.expanded) update();
+        if (stateForPicker.expanded) return;
+        if (typeof requestAnimationFrame !== 'function') {
+          update();
+          return;
+        }
+        if (resizeFrame === null) {
+          resizeFrame = requestAnimationFrame(() => {
+            resizeFrame = null;
+            if (shell.isConnected && !stateForPicker.expanded) update();
+          });
+        }
       });
       stateForPicker.observer.observe(shell);
     }
@@ -838,13 +854,15 @@ export function openImageAltTextModal(app: HTMLElement, sectionKey: string, bloc
 
 function placeImageAltTextModal(surface: HTMLElement, modal: HTMLElement, trigger: HTMLElement): void {
   const margin = 8;
-  const surfaceRect = surface.getBoundingClientRect();
-  const triggerRect = trigger.getBoundingClientRect();
-  const maxX = Math.max(margin, surface.clientWidth - modal.offsetWidth - margin);
-  const maxY = Math.max(margin, surface.clientHeight - modal.offsetHeight - margin);
-  const x = Math.min(Math.max(triggerRect.right - surfaceRect.left - modal.offsetWidth, margin), maxX);
+  const zoom = getElementCssZoom(modal);
+  const surfaceRect = getLocalBoundingClientRect(surface, zoom);
+  const triggerRect = getLocalBoundingClientRect(trigger, zoom);
+  const modalRect = getLocalBoundingClientRect(modal, zoom);
+  const maxX = Math.max(margin, surfaceRect.width - modalRect.width - margin);
+  const maxY = Math.max(margin, surfaceRect.height - modalRect.height - margin);
+  const x = Math.min(Math.max(triggerRect.right - surfaceRect.left - modalRect.width, margin), maxX);
   const preferredY = triggerRect.bottom - surfaceRect.top + margin;
-  const fallbackY = triggerRect.top - surfaceRect.top - modal.offsetHeight - margin;
+  const fallbackY = triggerRect.top - surfaceRect.top - modalRect.height - margin;
   const y = Math.min(Math.max(preferredY <= maxY ? preferredY : fallbackY, margin), maxY);
   modal.style.left = `${Math.round(x)}px`;
   modal.style.top = `${Math.round(y)}px`;

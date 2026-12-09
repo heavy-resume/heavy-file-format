@@ -2,6 +2,7 @@ import { renderReusableSectionOptions } from '../component-defs';
 import { state } from '../state';
 import { findSectionByKey } from '../section-ops';
 import { preserveEditorScrollTop } from '../scroll';
+import { getElementCssZoom, getLocalBoundingClientRect, toLocalCssPx } from '../css-zoom';
 import type { SectionLocation, VisualBlock, VisualSection } from './types';
 import type { EditorRenderer } from './render';
 import type { EditorRenderTreeWindowOptions } from './editor-render-tree-window';
@@ -284,9 +285,11 @@ function scheduleEditorBlockCollapseTransition(
   if (!view || view.matchMedia('(prefers-reduced-motion: reduce)').matches || typeof replacement.animate !== 'function') {
     return;
   }
-  const passiveRect = replacement.getBoundingClientRect();
+  const zoom = getElementCssZoom(replacement);
+  const oldHeight = toLocalCssPx(oldRect.height, zoom);
+  const passiveRect = getLocalBoundingClientRect(replacement, zoom);
   const passiveHeight = passiveRect.height;
-  replacement.style.height = `${oldRect.height}px`;
+  replacement.style.height = `${oldHeight}px`;
   replacement.style.overflow = 'clip';
   preserveEditorViewportPosition(scrollContainer, scrollTop);
   queueMicrotask(() => {
@@ -297,8 +300,8 @@ function scheduleEditorBlockCollapseTransition(
     const animation = replacement.animate([
       {
         opacity: 0.72,
-        height: `${oldRect.height}px`,
-        transform: `translate(${oldRect.left - nextRect.left}px, ${oldRect.top - nextRect.top}px)`,
+        height: `${oldHeight}px`,
+        transform: `translate(${toLocalCssPx(oldRect.left - nextRect.left, zoom)}px, ${toLocalCssPx(oldRect.top - nextRect.top, zoom)}px)`,
         transformOrigin: 'top left',
       },
       { opacity: 1, height: `${passiveHeight}px`, transform: 'translate(0, 0)', transformOrigin: 'top left' },
@@ -319,7 +322,7 @@ function scheduleEditorBlockCollapseTransition(
         return;
       }
       const next = element.getBoundingClientRect();
-      const deltaY = rect.top - next.top;
+      const deltaY = toLocalCssPx(rect.top - next.top, element);
       if (Math.abs(deltaY) <= 0.5) {
         return;
       }

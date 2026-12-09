@@ -1,11 +1,12 @@
 import { state } from './state';
+import { getElementCssZoom, getLocalBoundingClientRect, toLocalCssPx } from './css-zoom';
 import { shouldAutoDismissSidebarHelp, updateSidebarHelpPositions } from './sidebar-help';
 
 type SidebarKind = 'editor' | 'viewer';
 
 const COMPACT_SIDEBAR_SHELL_MAX_WIDTH = 768;
 const SIDEBAR_TAB_REVEAL_DELAY_MS = 1500;
-const responsiveShellResizeObservers = new WeakMap<HTMLElement, ResizeObserver>();
+const responsiveShellResizeObservers = new WeakMap<HTMLElement, { observer: ResizeObserver; frame: number | null }>();
 
 const sidebarTabTimers: Record<SidebarKind, { reveal: number | null; hide: number | null; lastTop: number }> = {
   editor: { reveal: null, hide: null, lastTop: 0 },
@@ -13,15 +14,47 @@ const sidebarTabTimers: Record<SidebarKind, { reveal: number | null; hide: numbe
 };
 
 export function bindResponsiveSidebarShells(app: HTMLElement): void {
-  responsiveShellResizeObservers.get(app)?.disconnect();
+  const previous = responsiveShellResizeObservers.get(app);
+  if (previous) {
+    previous.observer.disconnect();
+    if (previous.frame !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(previous.frame);
+    }
+  }
+  const pendingShells = new Map<HTMLElement, number>();
+  let observerRecord: { observer: ResizeObserver; frame: number | null } | null = null;
+  const flushResize = (): void => {
+    if (observerRecord) {
+      observerRecord.frame = null;
+    }
+    if (!app.isConnected) {
+      observerRecord?.observer.disconnect();
+      responsiveShellResizeObservers.delete(app);
+      pendingShells.clear();
+      return;
+    }
+    pendingShells.forEach((width, shell) => {
+      if (shell.isConnected) {
+        updateResponsiveSidebarShellState(shell, width);
+      }
+    });
+    pendingShells.clear();
+    updateSidebarHelpPositions(app);
+  };
   const observer = typeof ResizeObserver === 'function'
     ? new ResizeObserver((entries) => {
         entries.forEach((entry) => {
           if (entry.target instanceof HTMLElement) {
-            updateResponsiveSidebarShellState(entry.target, entry.contentRect.width);
+            pendingShells.set(entry.target, entry.contentRect.width);
           }
         });
-        updateSidebarHelpPositions(app);
+        if (typeof requestAnimationFrame !== 'function') {
+          flushResize();
+          return;
+        }
+        if (observerRecord && observerRecord.frame === null) {
+          observerRecord.frame = requestAnimationFrame(flushResize);
+        }
       })
     : null;
 
@@ -34,13 +67,14 @@ export function bindResponsiveSidebarShells(app: HTMLElement): void {
   updateSidebarHelpPositions(app);
 
   if (observer) {
-    responsiveShellResizeObservers.set(app, observer);
+    observerRecord = { observer, frame: null };
+    responsiveShellResizeObservers.set(app, observerRecord);
   } else {
     responsiveShellResizeObservers.delete(app);
   }
 }
 
-export function updateResponsiveSidebarShellState(shell: HTMLElement, measuredWidth = shell.getBoundingClientRect().width): void {
+export function updateResponsiveSidebarShellState(shell: HTMLElement, measuredWidth = getLocalBoundingClientRect(shell).width): void {
   const compact = isResponsiveSidebarShellCompact(shell, measuredWidth);
   shell.classList.toggle('hvy-compact-sidebar-shell', compact);
   const viewerDocument = shell.querySelector<HTMLElement>('.viewer-document-scroll');
@@ -58,7 +92,7 @@ export function updateResponsiveSidebarShellState(shell: HTMLElement, measuredWi
   }
 }
 
-export function isResponsiveSidebarShellCompact(shell: HTMLElement, measuredWidth = shell.getBoundingClientRect().width): boolean {
+export function isResponsiveSidebarShellCompact(shell: HTMLElement, measuredWidth = getLocalBoundingClientRect(shell).width): boolean {
   return shell.classList.contains('hvy-preview-frame-phone')
     || shell.classList.contains('hvy-preview-frame-tablet')
     || measuredWidth <= COMPACT_SIDEBAR_SHELL_MAX_WIDTH;
@@ -69,12 +103,15 @@ export function revealHiddenSidebarTabFromCorner(target: HTMLElement | null, eve
   if (!shell || !isResponsiveSidebarShellCompact(shell) || shell.classList.contains('is-sidebar-open')) {
     return;
   }
-  const box = shell.getBoundingClientRect();
+  const zoom = getElementCssZoom(shell);
+  const box = getLocalBoundingClientRect(shell, zoom);
+  const clientX = toLocalCssPx(event.clientX, zoom);
+  const clientY = toLocalCssPx(event.clientY, zoom);
   const inTopLeftCorner =
-    event.clientX >= box.left
-    && event.clientX <= box.left + 88
-    && event.clientY >= box.top
-    && event.clientY <= box.top + 88;
+    clientX >= box.left
+    && clientX <= box.left + 88
+    && clientY >= box.top
+    && clientY <= box.top + 88;
   if (!inTopLeftCorner) {
     return;
   }
@@ -90,12 +127,15 @@ export function peekHiddenSidebarTabFromCorner(target: HTMLElement | null, event
     return;
   }
   const kind = shell.classList.contains('editor-shell') ? 'editor' : 'viewer';
-  const box = shell.getBoundingClientRect();
+  const zoom = getElementCssZoom(shell);
+  const box = getLocalBoundingClientRect(shell, zoom);
+  const clientX = toLocalCssPx(event.clientX, zoom);
+  const clientY = toLocalCssPx(event.clientY, zoom);
   const inTopLeftCorner =
-    event.clientX >= box.left
-    && event.clientX <= box.left + 96
-    && event.clientY >= box.top
-    && event.clientY <= box.top + 96;
+    clientX >= box.left
+    && clientX <= box.left + 96
+    && clientY >= box.top
+    && clientY <= box.top + 96;
   if (!inTopLeftCorner) {
     shell.classList.remove('is-sidebar-tab-peeking');
     return;

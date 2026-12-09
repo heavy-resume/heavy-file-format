@@ -1,4 +1,6 @@
-import type { CanvasBrushItem, CanvasItem, CanvasLineEnd, CanvasPoint, CanvasShapeItem, CanvasShapeType, CanvasTextItem } from './canvas-drawing-format';
+import type { CanvasBrushItem, CanvasItem, CanvasLineEnd, CanvasPoint, CanvasShapeItem, CanvasShapeType, CanvasTextAlign, CanvasTextItem } from './canvas-drawing-format';
+import { canvasTextAlign, canvasTextAnchorFraction, withCanvasTextAlign } from './canvas-drawing-format';
+import { fromItemFrame, toItemFrame, type CanvasRotatableItem } from './canvas-rotation';
 import { runsToLines, textItemRuns } from './canvas-text-runs';
 
 // Pure geometry for shapes and text: constraints, outlines, handles, hit
@@ -27,6 +29,7 @@ export function constrainShapeEnd(shape: CanvasShapeType, from: CanvasPoint, to:
   return { x: from.x + Math.sign(dx || 1) * side, y: from.y + Math.sign(dy || 1) * side };
 }
 
+// The box spanned by from/to, before the shape's rotation.
 export function shapeBounds(shape: CanvasShapeItem): { left: number; top: number; right: number; bottom: number } {
   return {
     left: Math.min(shape.from.x, shape.to.x),
@@ -89,17 +92,17 @@ export function lineEndStrokes(shape: CanvasShapeItem): Array<{ points: CanvasPo
 export function shapeOutline(shape: CanvasShapeItem): CanvasPoint[] {
   const { left, top, right, bottom } = shapeBounds(shape);
   if (shape.shape === 'rect') {
-    return [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }, { x: left, y: top }];
+    return fromItemFrame(shape, [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }, { x: left, y: top }]);
   }
   if (shape.shape === 'ellipse') {
     const cx = (left + right) / 2;
     const cy = (top + bottom) / 2;
     const rx = (right - left) / 2;
     const ry = (bottom - top) / 2;
-    return Array.from({ length: ELLIPSE_SEGMENTS + 1 }, (_, index) => {
+    return fromItemFrame(shape, Array.from({ length: ELLIPSE_SEGMENTS + 1 }, (_, index) => {
       const angle = (index / ELLIPSE_SEGMENTS) * Math.PI * 2;
       return { x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry };
-    });
+    }));
   }
   return linePath(shape);
 }
@@ -146,8 +149,11 @@ export function hitShapeBody(shape: CanvasShapeItem, point: CanvasPoint, toleran
     const path = linePath(shape);
     return path.slice(1).some((end, index) => distanceToSegment(point, path[index]!, end) <= tolerance + shape.width / 2);
   }
-  const { left, top, right, bottom } = shapeBounds(shape);
-  return point.x >= left - tolerance && point.x <= right + tolerance && point.y >= top - tolerance && point.y <= bottom + tolerance;
+  return withinBox(shapeBounds(shape), toItemFrame(shape, point), tolerance);
+}
+
+function withinBox(box: { left: number; top: number; right: number; bottom: number }, point: CanvasPoint, margin: number): boolean {
+  return point.x >= box.left - margin && point.x <= box.right + margin && point.y >= box.top - margin && point.y <= box.bottom + margin;
 }
 
 // Moves the dragged handle; Shift keeps rectangles square and ellipses
@@ -183,6 +189,7 @@ export function moveCanvasItem<T extends CanvasShapeItem | CanvasTextItem>(item:
   };
 }
 
+// The text block's box around `at`, before the text's rotation.
 export function textBounds(item: CanvasTextItem): { left: number; top: number; right: number; bottom: number } {
   let width = 0;
   let height = 0;
@@ -191,19 +198,49 @@ export function textBounds(item: CanvasTextItem): { left: number; top: number; r
     width = Math.max(width, lineWidth);
     height += (segments.length > 0 ? Math.max(...segments.map((segment) => segment.size)) : item.size) * TEXT_LINE_HEIGHT;
   }
-  return { left: item.at.x - width / 2, top: item.at.y - height / 2, right: item.at.x + width / 2, bottom: item.at.y + height / 2 };
+  const left = item.at.x - width * canvasTextAnchorFraction(canvasTextAlign(item));
+  return { left, top: item.at.y - height / 2, right: left + width, bottom: item.at.y + height / 2 };
+}
+
+// Changes alignment without moving the block: `at` slides across the block's
+// `width` (along its rotation) to the newly anchored side.
+export function realignText(item: CanvasTextItem, align: CanvasTextAlign, width: number): CanvasTextItem {
+  const slide = (canvasTextAnchorFraction(align) - canvasTextAnchorFraction(canvasTextAlign(item))) * width;
+  const radians = ((item.rotation ?? 0) * Math.PI) / 180;
+  const at = { x: item.at.x + slide * Math.cos(radians), y: item.at.y + slide * Math.sin(radians) };
+  return withCanvasTextAlign({ ...item, at }, align);
+}
+
+// Where new text with `align` anchors inside a rectangle or ellipse: the
+// matching inner side, `inset` in from the edge, or the center.
+export function textAnchorInBox(box: CanvasRotatableItem & { kind: 'shape' }, align: CanvasTextAlign, inset: number): CanvasPoint {
+  const { left, top, right, bottom } = shapeBounds(box);
+  const half = Math.max(0, (right - left) / 2 - inset);
+  const center = { x: (left + right) / 2, y: (top + bottom) / 2 };
+  const local = { x: center.x + (canvasTextAnchorFraction(align) * 2 - 1) * half, y: center.y };
+  return fromItemFrame(box, [local])[0]!;
 }
 
 export const CANVAS_TEXT_LINE_HEIGHT = TEXT_LINE_HEIGHT;
 
 export function hitTextBody(item: CanvasTextItem, point: CanvasPoint, tolerance: number): boolean {
-  const { left, top, right, bottom } = textBounds(item);
-  return point.x >= left - tolerance && point.x <= right + tolerance && point.y >= top - tolerance && point.y <= bottom + tolerance;
+  return withinBox(textBounds(item), toItemFrame(item, point), tolerance);
+}
+
+// Inside the text block by at least `inset`, away from its outline. Clicks
+// there edit the text; clicks on the outline adjust it like any other item.
+export function hitTextInterior(item: CanvasTextItem, point: CanvasPoint, inset: number): boolean {
+  return withinBox(textBounds(item), toItemFrame(item, point), -inset);
 }
 
 // Nearest point on a rectangle or ellipse outline. Ellipses project along the
 // ray from their center, which lands arrows where a reader expects.
-export function nearestOutlinePoint(shape: CanvasShapeItem, point: CanvasPoint): CanvasPoint | null {
+export function nearestOutlinePoint(shape: CanvasShapeItem, worldPoint: CanvasPoint): CanvasPoint | null {
+  const nearest = nearestUnrotatedOutlinePoint(shape, toItemFrame(shape, worldPoint));
+  return nearest ? fromItemFrame(shape, [nearest])[0]! : null;
+}
+
+function nearestUnrotatedOutlinePoint(shape: CanvasShapeItem, point: CanvasPoint): CanvasPoint | null {
   const { left, top, right, bottom } = shapeBounds(shape);
   if (shape.shape === 'ellipse') {
     const cx = (left + right) / 2;
@@ -248,12 +285,13 @@ export function snapToShapeOutline(
 }
 
 // The rectangle or ellipse containing the point, topmost first, for centering text in boxes.
-export function containingBox(items: CanvasItem[], point: CanvasPoint): CanvasShapeItem | null {
+export function containingBox(items: CanvasItem[], point: CanvasPoint): (CanvasRotatableItem & { kind: 'shape' }) | null {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]!;
     if (item.kind !== 'shape' || item.shape === 'line') continue;
     const { left, top, right, bottom } = shapeBounds(item);
-    if (point.x > left && point.x < right && point.y > top && point.y < bottom) return item;
+    const local = toItemFrame(item, point);
+    if (local.x > left && local.x < right && local.y > top && local.y < bottom) return item as CanvasRotatableItem & { kind: 'shape' };
   }
   return null;
 }

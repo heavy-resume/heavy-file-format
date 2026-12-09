@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseTool, clickCanvas, drag, mountCanvasEditor, readItems, readLayers } from './canvas-browser-test-helpers';
+import { chooseTool, clickCanvas, drag, mountCanvasEditor, readItems, readLayers, toScreen } from './canvas-browser-test-helpers';
 
 async function drawBox(page: Page, from: [number, number], to: [number, number]): Promise<void> {
   await chooseTool(page, 'Rectangle');
@@ -85,6 +85,104 @@ test('select tool: clicking selected text again reopens it for editing', async (
   await expect(page.locator('.hvy-canvas-text-editor')).toHaveCount(0);
   await clickCanvas(page, [200, 100]);
   await expect(page.locator('.hvy-canvas-text-editor')).toHaveText('Placeholder');
+});
+
+async function doubleClickCanvas(page: Page, at: [number, number]): Promise<void> {
+  await page.mouse.dblclick(...await toScreen(page, ...at));
+}
+
+async function shiftDrag(page: Page, from: [number, number], to: [number, number]): Promise<void> {
+  await page.keyboard.down('Shift');
+  await drag(page, from, to);
+  await page.keyboard.up('Shift');
+}
+
+test('select tool: double-click switches a box to rotate handles, a corner drag with Shift turns it, and double-click returns to resizing', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  await drawBox(page, [100, 60], [200, 140]);
+  await chooseTool(page, 'Select');
+
+  await doubleClickCanvas(page, [150, 100]);
+  // The south-east corner (200, 140) turned a quarter turn around the center (150, 100) lands at (110, 150).
+  await shiftDrag(page, [200, 140], [110, 150]);
+  const [turned] = await readItems(page);
+  expect(turned).toMatchObject({ from: { x: 100, y: 60 }, to: { x: 200, y: 140 }, rotation: 90 });
+
+  await doubleClickCanvas(page, [150, 100]);
+  // The south-east resize handle now sits at (110, 150); dragging it out by 20 grows the box along both of its own axes.
+  await drag(page, [110, 150], [90, 170]);
+  const [resized] = await readItems(page);
+  const from = resized!.from as { x: number; y: number };
+  const to = resized!.to as { x: number; y: number };
+  expect(resized!.rotation).toBe(90);
+  expect(to.x - from.x).toBeCloseTo(120, 0);
+  expect(to.y - from.y).toBeCloseTo(100, 0);
+});
+
+test('select tool: double-click inside text edits it, while double-click on its outline switches to rotate handles', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  await chooseTool(page, 'Text');
+  await clickCanvas(page, [200, 100]);
+  await page.keyboard.type('Placeholder');
+  await page.keyboard.press('Escape');
+  await clickCanvas(page, [380, 12]);
+  await chooseTool(page, 'Select');
+
+  await doubleClickCanvas(page, [200, 100]);
+  await expect(page.locator('.hvy-canvas-text-editor')).toHaveText('Placeholder');
+  await page.keyboard.press('Escape');
+
+  // The 24px block is estimated at about 148 x 30 around (200, 100), so its top edge is y = 85.
+  await doubleClickCanvas(page, [200, 85]);
+  await expect(page.locator('.hvy-canvas-text-editor')).toHaveCount(0);
+  // The south-east corner (273.9, 115) turned a quarter turn around (200, 100) lands at (185, 173.9).
+  await shiftDrag(page, [273.9, 115], [185, 173.9]);
+
+  expect((await readItems(page))[0]).toMatchObject({ text: 'Placeholder', at: { x: 200, y: 100 }, rotation: 90 });
+});
+
+async function alignText(page: Page, align: 'left' | 'center' | 'right'): Promise<void> {
+  await page.locator('.hvy-canvas-toolbar').getByRole('button', { name: `Align text ${align}`, exact: true }).click();
+}
+
+async function typeText(page: Page, at: [number, number], text: string): Promise<void> {
+  await clickCanvas(page, at);
+  await page.keyboard.type(text);
+  await page.keyboard.press('Escape');
+  await clickCanvas(page, [380, 12]);
+}
+
+test('text alignment: new text uses the last alignment picked, including one picked mid-edit, and realigning selected text keeps it in place', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  await chooseTool(page, 'Text');
+  await alignText(page, 'left');
+  await typeText(page, [60, 40], 'Placeholder');
+  await typeText(page, [60, 100], 'Second');
+
+  await clickCanvas(page, [60, 160]);
+  await page.keyboard.type('Fake');
+  await alignText(page, 'right');
+  await page.keyboard.type(' words');
+  await page.keyboard.press('Escape');
+  await clickCanvas(page, [380, 12]);
+  await typeText(page, [300, 40], 'Last');
+
+  const items = await readItems(page);
+  expect(items.map((item) => [item.text, item.align])).toEqual([['Placeholder', 'left'], ['Second', 'left'], ['Fake words', 'right'], ['Last', 'right']]);
+  // Realigning mid-edit moved the anchor to the right end, so the text did not jump.
+  expect((items[2]!.at as { x: number }).x).toBeGreaterThan(100);
+
+  await chooseTool(page, 'Select');
+  await clickCanvas(page, [80, 40]);
+  await alignText(page, 'center');
+  const [recentered] = await readItems(page);
+  expect(recentered!.align).toBeUndefined();
+  // The anchor moved from the left end to the middle of the ~100 wide word.
+  expect((recentered!.at as { x: number }).x).toBeGreaterThan(90);
+  expect((recentered!.at as { x: number }).x).toBeLessThan(130);
 });
 
 test('layer rows: click picks the draw layer, shift-click adds a layer or isolates a selected one', async ({ page }) => {

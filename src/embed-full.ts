@@ -797,8 +797,8 @@ function renderApp(options: { runDocumentHooks?: boolean } = {}): void {
     root.querySelector<HTMLButtonElement>('[data-action="chat-scroll-bottom"]')
   );
   reconcilePluginMounts(root);
-  syncTextToolbarLayout(root);
   restoreRenderScroll(root, capturedScroll);
+  syncTextToolbarLayout(root);
   virtualizeRenderedSections({
     root,
     materializeSection: (placeholder) => runWithStateRuntime(runtime, () => materializeVirtualSection(placeholder)),

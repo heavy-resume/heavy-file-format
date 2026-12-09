@@ -57,8 +57,30 @@ function createController(app: HTMLElement, runtime: StateRuntime): ComponentEdi
     completionContextKey: null,
     completionContext: null,
   };
+  const pendingResizeGates = new Set<HTMLElement>();
+  let resizeFrame: number | null = null;
+  const flushResizeGates = (): void => {
+    resizeFrame = null;
+    if (pendingResizeGates.size === 0) return;
+    const gates = [...pendingResizeGates].filter((gate) => gate.isConnected);
+    pendingResizeGates.clear();
+    if (gates.length > 0) {
+      updateGateWidths(controller, gates);
+    }
+  };
   controller.resizeObserver = new ResizeObserver((entries) => {
-    updateGateWidths(controller, entries.map((entry) => entry.target as HTMLElement));
+    entries.forEach((entry) => {
+      if (entry.target instanceof HTMLElement) {
+        pendingResizeGates.add(entry.target);
+      }
+    });
+    if (typeof requestAnimationFrame !== 'function') {
+      flushResizeGates();
+      return;
+    }
+    if (resizeFrame === null) {
+      resizeFrame = requestAnimationFrame(flushResizeGates);
+    }
   });
   controller.observer = new MutationObserver(() => scheduleSync(app, controller));
   controller.observer.observe(app, { childList: true, subtree: true });

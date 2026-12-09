@@ -1,5 +1,6 @@
 import type { CanvasBrushItem, CanvasCutout, CanvasDrawing, CanvasFillItem, CanvasItem, CanvasPoint } from './canvas-drawing-format';
 import { findCanvasLayer, withCanvasLayerItems } from './canvas-drawing-format';
+import { toItemFrame } from './canvas-rotation';
 import { distanceToSegment, shapeToBrushStrokes, textBounds } from './canvas-shapes';
 
 // Erasing removes geometry instead of recording an erase layer, and only
@@ -41,7 +42,8 @@ function eraseItem(item: CanvasItem, sweeps: EraserSweep[], eraserPath: CanvasPo
   if (item.kind === 'fill') return [cutFill(item, eraserPath, eraserWidth)];
   if (item.kind === 'text') {
     const { left, top, right, bottom } = textBounds(item);
-    const touched = sweeps.some((sweep) => distanceToRect(sweep, left, top, right, bottom) < sweep.radius);
+    // Measured in the text's own frame, where its block is axis-aligned.
+    const touched = sweeps.some((sweep) => distanceToRect({ ...sweep, from: toItemFrame(item, sweep.from), to: toItemFrame(item, sweep.to) }, left, top, right, bottom) < sweep.radius);
     return touched ? [] : [item];
   }
   if (item.kind === 'shape') {

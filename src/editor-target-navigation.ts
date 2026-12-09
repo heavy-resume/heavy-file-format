@@ -5,6 +5,7 @@ import { findSectionByKey as findSectionByKeyDeep } from './section-ops';
 import { resolveBaseComponentFromMeta } from './component-defs';
 import { setCurrentSearchMatch } from './search/current-match';
 import type { VisualBlock } from './editor/types';
+import { getElementCssZoom, getLocalBoundingClientRect } from './css-zoom';
 
 export interface EditorNavigationTarget {
   sectionKey: string;
@@ -159,8 +160,9 @@ function scrollEditorSearchTargetAfterLayoutSettles(
     onRevealed?.(new Error('Document target was removed during navigation.'));
     return;
   }
-  const targetRect = target.getBoundingClientRect();
-  const containerRect = container.getBoundingClientRect();
+  const zoom = getElementCssZoom(container);
+  const targetRect = getLocalBoundingClientRect(target, zoom);
+  const containerRect = getLocalBoundingClientRect(container, zoom);
   const geometry = `${container.scrollHeight}:${Math.round(targetRect.top - containerRect.top + container.scrollTop)}`;
   const nextStableSamples = geometry === previousGeometry ? stableSamples + 1 : 1;
   if (nextStableSamples < EDITOR_SEARCH_STABLE_SAMPLES && sample < EDITOR_SEARCH_MAX_LAYOUT_SAMPLES) {

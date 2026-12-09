@@ -1,4 +1,5 @@
 import { activateTransientPopover, releaseTransientPopover } from '../../../transient-popovers';
+import { getElementCssZoom, getLocalBoundingClientRect, getLocalViewportBounds, toLocalCssPx } from '../../../css-zoom';
 
 type TableGrabberKind = 'row' | 'column';
 
@@ -125,24 +126,26 @@ export function closeTableGrabberInsertMenus(root: ParentNode, except: HTMLEleme
 }
 
 function positionTableGrabberInsertMenu(handle: HTMLElement, popover: HTMLElement): void {
+  const zoom = getElementCssZoom(popover);
+  const viewport = getLocalViewportBounds(zoom);
   const surface = handle.closest<HTMLElement>('.modal-panel, .editor-shell, .viewer-shell') ?? handle.closest<HTMLElement>('.hvy-document')!;
-  const bounds = surface.getBoundingClientRect();
-  const anchor = handle.getBoundingClientRect();
+  const bounds = getLocalBoundingClientRect(surface, zoom);
+  const anchor = getLocalBoundingClientRect(handle, zoom);
   const margin = 8;
   const gap = 5;
   const left = Math.max(0, bounds.left) + margin;
   const top = Math.max(0, bounds.top) + margin;
-  const right = Math.min(window.innerWidth, bounds.right) - margin;
-  const bottom = Math.min(window.innerHeight, bounds.bottom) - margin;
+  const right = Math.min(viewport.width, bounds.right) - margin;
+  const bottom = Math.min(viewport.height, bounds.bottom) - margin;
   popover.style.maxWidth = `${Math.max(0, right - left)}px`;
   popover.style.maxHeight = `${Math.max(0, bottom - top)}px`;
-  const size = popover.getBoundingClientRect();
+  const size = getLocalBoundingClientRect(popover, zoom);
   const x = Math.max(left, Math.min(anchor.left, right - size.width));
   const preferredY = anchor.bottom + gap + size.height <= bottom
     ? anchor.bottom + gap
     : anchor.top - gap - size.height;
   const y = Math.max(top, Math.min(preferredY, bottom - size.height));
   // Absolute top-layer coordinates escape table overflow; bounds still belong to the preview surface.
-  popover.style.left = `${x + window.scrollX}px`;
-  popover.style.top = `${y + window.scrollY}px`;
+  popover.style.left = `${x + toLocalCssPx(window.scrollX, zoom)}px`;
+  popover.style.top = `${y + toLocalCssPx(window.scrollY, zoom)}px`;
 }

@@ -1,4 +1,5 @@
 import type { CanvasBrushItem, CanvasDrawing, CanvasItem, CanvasPoint, CanvasShapeItem, CanvasTextItem } from './canvas-drawing-format';
+import { fromItemFrame, isRotatableItem, itemRotation, rotatePoint, rotationCenter, withItemRotation } from './canvas-rotation';
 import { distanceToSegment, hitShapeBody, hitTextBody, linePath, shapeBounds, textBounds, type CanvasHandle } from './canvas-shapes';
 
 // Pure geometry for selecting existing items: hit testing, bounds, box
@@ -19,11 +20,21 @@ export function isSelectableItem(item: CanvasItem): item is CanvasSelectableItem
   return item.kind !== 'fill' && typeof item.id === 'string' && item.id.length > 0;
 }
 
+// The axis-aligned box around the item as drawn, rotation included.
 export function itemBounds(item: CanvasItem): CanvasBounds | null {
   if (item.kind === 'fill') return null;
-  if (item.kind === 'text') return textBounds(item);
-  const points = item.kind === 'brush' ? item.points : item.shape === 'line' ? linePath(item) : null;
-  if (!points) return shapeBounds(item as CanvasShapeItem);
+  if (isRotatableItem(item)) {
+    const box = item.kind === 'text' ? textBounds(item) : shapeBounds(item);
+    return itemRotation(item) === 0 ? box : pointBounds(fromItemFrame(item, boxCorners(box)));
+  }
+  return pointBounds(item.kind === 'brush' ? item.points : linePath(item));
+}
+
+function boxCorners({ left, top, right, bottom }: CanvasBounds): CanvasPoint[] {
+  return [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }];
+}
+
+function pointBounds(points: CanvasPoint[]): CanvasBounds {
   let left = Infinity;
   let top = Infinity;
   let right = -Infinity;
@@ -136,7 +147,9 @@ export function resizeBounds(bounds: CanvasBounds, handle: CanvasHandle, point: 
 }
 
 // Maps an item from one box to another. Stroke widths stay the same; text
-// scales its font size by the average of the two scale factors.
+// scales its font size by the average of the two scale factors. A rotated
+// rectangle or ellipse keeps its rotation: its center maps, and its own width
+// and height scale by how much the box stretches along each of its axes.
 export function transformItem<T extends CanvasItem>(item: T, from: CanvasBounds, to: CanvasBounds): T {
   const scaleX = (to.right - to.left) / Math.max(1e-9, from.right - from.left);
   const scaleY = (to.bottom - to.top) / Math.max(1e-9, from.bottom - from.top);
@@ -147,8 +160,70 @@ export function transformItem<T extends CanvasItem>(item: T, from: CanvasBounds,
     const scale = (size: number) => Math.min(512, Math.max(1, size * factor));
     return { ...item, at: map(item.at), size: scale(item.size), ...(item.sizes ? { sizes: item.sizes.map((range) => ({ ...range, size: scale(range.size) })) } : {}) };
   }
+  if (item.kind === 'shape' && isRotatableItem(item) && itemRotation(item) !== 0) {
+    const radians = (itemRotation(item) * Math.PI) / 180;
+    const stretch = (x: number, y: number) => Math.hypot(x * scaleX, y * scaleY);
+    const box = shapeBounds(item);
+    const halfWidth = ((box.right - box.left) / 2) * stretch(Math.cos(radians), Math.sin(radians));
+    const halfHeight = ((box.bottom - box.top) / 2) * stretch(-Math.sin(radians), Math.cos(radians));
+    const center = map(rotationCenter(item));
+    return { ...item, from: { x: center.x - halfWidth, y: center.y - halfHeight }, to: { x: center.x + halfWidth, y: center.y + halfHeight } };
+  }
   if (item.kind === 'shape') return { ...item, from: map(item.from), to: map(item.to), ...(item.control ? { control: map(item.control) } : {}) };
   return item;
+}
+
+// The box a selection is adjusted by: a single text, rectangle, or ellipse
+// uses its own box and rotation, so its handles follow it; anything else uses
+// the upright box around every item.
+export interface CanvasSelectionFrame {
+  // Unrotated box, turned by `rotation` degrees around `origin`: the item's
+  // own rotation center (text turns around its anchor), or the box center.
+  box: CanvasBounds;
+  rotation: number;
+  origin: CanvasPoint;
+}
+
+export function selectionFrame(items: CanvasItem[]): CanvasSelectionFrame | null {
+  const single = items.length === 1 ? items[0]! : null;
+  if (single && isRotatableItem(single)) {
+    return { box: single.kind === 'text' ? textBounds(single) : shapeBounds(single), rotation: itemRotation(single), origin: rotationCenter(single) };
+  }
+  const box = unionBounds(items);
+  return box ? { box, rotation: 0, origin: boxCenter(box) } : null;
+}
+
+function boxCenter(box: CanvasBounds): CanvasPoint {
+  return { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 };
+}
+
+// The middle of the frame as drawn, which the selection turns around.
+export function frameCenter(frame: CanvasSelectionFrame): CanvasPoint {
+  return rotatePoint(boxCenter(frame.box), frame.origin, frame.rotation);
+}
+
+// A world point in the frame's unrotated coordinates.
+export function toFrame(frame: CanvasSelectionFrame, point: CanvasPoint): CanvasPoint {
+  return rotatePoint(point, frame.origin, -frame.rotation);
+}
+
+export function frameHandles(frame: CanvasSelectionFrame): Array<{ handle: CanvasHandle; point: CanvasPoint }> {
+  return boxHandles(frame.box).map((entry) => ({ ...entry, point: rotatePoint(entry.point, frame.origin, frame.rotation) }));
+}
+
+// Corner handles turn the selection while it is in rotate mode.
+export function frameRotateHandles(frame: CanvasSelectionFrame): Array<{ handle: CanvasHandle; point: CanvasPoint }> {
+  return frameHandles(frame).filter((entry) => entry.handle.length === 2);
+}
+
+// Resizes items from the frame's box to `to`, both in frame coordinates. The
+// frame's own rotation is kept, so a rotated item stretches along its axes.
+export function transformInFrame<T extends CanvasSelectableItem>(item: T, frame: CanvasSelectionFrame, to: CanvasBounds): T {
+  if (frame.rotation === 0 || !isRotatableItem(item)) return transformItem(item, frame.box, to);
+  const scaled = transformItem(withItemRotation(item, 0), frame.box, to);
+  const localCenter = rotationCenter(scaled);
+  const center = rotatePoint(localCenter, frame.origin, frame.rotation);
+  return withItemRotation(translateItem(scaled, center.x - localCenter.x, center.y - localCenter.y), frame.rotation) as T;
 }
 
 export function translateItem<T extends CanvasItem>(item: T, dx: number, dy: number): T {

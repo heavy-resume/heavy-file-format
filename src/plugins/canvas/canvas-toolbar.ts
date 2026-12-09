@@ -1,6 +1,6 @@
 import type { JsonObject } from '../../hvy/types';
 import { settingsIcon } from '../../icons';
-import type { CanvasDash, CanvasLineEnd } from './canvas-drawing-format';
+import { canvasTextAlign, type CanvasDash, type CanvasLineEnd, type CanvasTextAlign } from './canvas-drawing-format';
 import {
   canvasArrowIcon,
   canvasBrushIcon,
@@ -12,10 +12,12 @@ import {
   canvasRectIcon,
   canvasHandIcon,
   canvasSelectIcon,
+  canvasTextAlignIcon,
   canvasTextIcon,
 } from './canvas-icons';
 import { makeCanvasFontSizeControl, type CanvasFontSizeControl } from './canvas-font-size-control';
 import type { CanvasSelectableItem } from './canvas-selection';
+import { CANVAS_TEXT_EDITOR_KEEP_OPEN_ATTRIBUTE } from './canvas-text-editor';
 
 export type CanvasTool = 'select' | 'hand' | 'brush' | 'eraser' | 'fill' | 'rect' | 'ellipse' | 'arrow' | 'text';
 
@@ -30,6 +32,7 @@ export interface CanvasSelectionStylePatch {
   color?: string;
   width?: number;
   size?: number;
+  align?: CanvasTextAlign;
   dash?: CanvasDash;
   // null removes the end marker.
   startHead?: CanvasLineEnd | null;
@@ -44,6 +47,8 @@ export interface CanvasToolbarModel {
   tool: CanvasTool;
   lineStyle: CanvasLineStyle;
   textSize: number;
+  // The alignment new text uses.
+  textAlign: CanvasTextAlign;
   // Current selection; when non-empty, style controls edit it.
   selection: CanvasSelectableItem[];
 }
@@ -56,6 +61,8 @@ export interface CanvasToolbarActions {
   setLineStyle(style: CanvasLineStyle): void;
   // Applies to the text being edited, else the selection, else new text.
   setFontSize(size: number): void;
+  // Applies to the text being edited, else the selected text, and becomes the alignment for new text.
+  setTextAlign(align: CanvasTextAlign): void;
   // Applies to every selected item it fits, as one undo step.
   styleSelected(patch: CanvasSelectionStylePatch): void;
 }
@@ -65,16 +72,18 @@ const BRUSH_SIZES = [2, 4, 8, 16, 32];
 const SIZED_TOOLS: CanvasTool[] = ['brush', 'eraser', 'rect', 'ellipse', 'arrow'];
 const DASH_ORDER: CanvasDash[] = ['solid', 'dashed', 'dotted'];
 const LINE_END_ORDER: Array<CanvasLineEnd | null> = [null, 'arrow', 'round'];
+const TEXT_ALIGN_ORDER: CanvasTextAlign[] = ['left', 'center', 'right'];
 const LINE_END_LABELS: Record<CanvasLineEnd | 'none', string> = { none: 'none', arrow: 'arrow', round: 'round' };
 
 // Controls the host updates in place, without rebuilding the toolbar.
 export interface CanvasToolbarHandles {
   fontSize: CanvasFontSizeControl | null;
+  textAlign: CanvasTextAlignControl | null;
 }
 
 export function renderCanvasToolbar(toolbar: HTMLElement, model: CanvasToolbarModel, actions: CanvasToolbarActions): CanvasToolbarHandles {
   toolbar.replaceChildren();
-  const handles: CanvasToolbarHandles = { fontSize: null };
+  const handles: CanvasToolbarHandles = { fontSize: null, textAlign: null };
   const selection = model.selection;
   const hasSelection = selection.length > 0;
   // With a selection, controls show its first item's values and edit every
@@ -111,7 +120,8 @@ export function renderCanvasToolbar(toolbar: HTMLElement, model: CanvasToolbarMo
   if (textContext) {
     const size = firstText?.kind === 'text' ? firstText.size : model.textSize;
     handles.fontSize = makeCanvasFontSizeControl(size, actions.setFontSize);
-    row.append(handles.fontSize.element);
+    handles.textAlign = makeTextAlignControl(firstText?.kind === 'text' ? canvasTextAlign(firstText) : model.textAlign, actions.setTextAlign);
+    row.append(handles.fontSize.element, handles.textAlign.element);
   } else if (sizeContext) {
     const width = firstStroked ? firstStroked.width : model.strokeWidth;
     row.append(makeChoicePicker('Size', BRUSH_SIZES, width, (next) => `Brush size ${next}`, (next) => (
@@ -203,14 +213,8 @@ function makeLineStylePicker(
   commit: (patch: Partial<CanvasLineStyle>) => void,
 ): HTMLDivElement {
   const segments = document.createElement('div');
-  segments.className = 'hvy-canvas-line-style';
-  const segment = (label: string, svg: string, pressed: boolean, run: () => void, part: string) => {
-    const button = makeActionButton(label, svg, run);
-    button.classList.add('hvy-canvas-line-segment', `is-${part}`);
-    button.classList.toggle('is-active', pressed);
-    button.setAttribute('aria-pressed', String(pressed));
-    return button;
-  };
+  segments.className = 'hvy-canvas-segmented';
+  const segment = (label: string, svg: string, pressed: boolean, run: () => void, part: string) => makeSegment(label, svg, pressed, run, part);
   const nextDash = DASH_ORDER[(DASH_ORDER.indexOf(style.dash) + 1) % DASH_ORDER.length]!;
   const nextEnd = (end: CanvasLineEnd | null) => LINE_END_ORDER[(LINE_END_ORDER.indexOf(end) + 1) % LINE_END_ORDER.length]!;
   const endSegment = (side: 'start' | 'end', end: CanvasLineEnd | null, run: () => void) => segment(
@@ -224,6 +228,43 @@ function makeLineStylePicker(
   segments.append(segment(`Line style: ${style.dash}`, canvasLineBodyIcon(style.dash), style.dash !== 'solid', () => commit({ dash: nextDash }), 'body'));
   if (withHeads) segments.append(endSegment('end', style.endHead, () => commit({ endHead: nextEnd(style.endHead) })));
   return wrapControl('Line', segments);
+}
+
+function makeSegment(label: string, svg: string, pressed: boolean, run: () => void, part: string): HTMLButtonElement {
+  const button = makeActionButton(label, svg, run);
+  button.classList.add('hvy-canvas-segment', `is-${part}`);
+  setSegmentPressed(button, pressed);
+  return button;
+}
+
+function setSegmentPressed(button: HTMLElement, pressed: boolean): void {
+  button.classList.toggle('is-active', pressed);
+  button.setAttribute('aria-pressed', String(pressed));
+}
+
+export interface CanvasTextAlignControl {
+  element: HTMLElement;
+  // Shows a new value without rebuilding, so the text editor keeps focus.
+  setValue(align: CanvasTextAlign): void;
+}
+
+// Left, center, and right as one pill. Usable while editing text: pressing a
+// segment keeps the editor's focus and caret.
+function makeTextAlignControl(current: CanvasTextAlign, commit: (align: CanvasTextAlign) => void): CanvasTextAlignControl {
+  const segments = document.createElement('div');
+  segments.className = 'hvy-canvas-segmented';
+  const buttons = TEXT_ALIGN_ORDER.map((align) => {
+    const button = makeSegment(`Align text ${align}`, canvasTextAlignIcon(align), align === current, () => commit(align), align);
+    button.addEventListener('mousedown', (event) => event.preventDefault());
+    return button;
+  });
+  segments.append(...buttons);
+  const element = wrapControl('Align', segments);
+  element.setAttribute(CANVAS_TEXT_EDITOR_KEEP_OPEN_ATTRIBUTE, '');
+  return {
+    element,
+    setValue: (align) => buttons.forEach((button, index) => setSegmentPressed(button, TEXT_ALIGN_ORDER[index] === align)),
+  };
 }
 
 function wrapControl(caption: string, content: HTMLElement): HTMLDivElement {

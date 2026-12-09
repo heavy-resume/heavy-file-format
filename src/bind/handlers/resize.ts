@@ -4,6 +4,7 @@ import { recordHistory } from '../../history';
 import { syncReusableTemplateForBlock } from '../../reusable';
 import { getTableColumns, setTableColumnProperties } from '../../table-ops';
 import { clampTableColumnWidth, measureTableColumnTextSamples, type TableColumnTextSample } from '../../table-column-sizing';
+import { getElementCssZoom, getLocalBoundingClientRect, toLocalCssPx } from '../../css-zoom';
 
 export function bindResize(app: HTMLElement): void {
   app.addEventListener('pointerdown', (event) => {
@@ -23,15 +24,16 @@ export function bindResize(app: HTMLElement): void {
     const matchingIndexes = getTableColumns(block.schema)
       .map((candidate, index) => candidate === column ? index : -1)
       .filter((index) => index >= 0);
+    const zoom = getElementCssZoom(header);
     const startX = event.clientX;
-    const startWidth = header.getBoundingClientRect().width;
+    const startWidth = getLocalBoundingClientRect(header, zoom).width;
     let nextWidth = startWidth;
     let moved = false;
     handle.classList.add('is-resizing');
 
     const onPointerMove = (moveEvent: PointerEvent): void => {
       if (moveEvent.pointerId !== event.pointerId) return;
-      const delta = moveEvent.clientX - startX;
+      const delta = toLocalCssPx(moveEvent.clientX - startX, zoom);
       if (!moved && Math.abs(delta) > 1) {
         moved = true;
         recordHistory(`table-column-width:${sectionKey}:${blockId}:${column}`);
@@ -90,6 +92,7 @@ export function bindResize(app: HTMLElement): void {
     }
 
     event.preventDefault();
+    const zoom = getElementCssZoom(popover);
     const startClientX = event.clientX;
     const startClientY = event.clientY;
     const startPopupX = state.aiEdit.popupX;
@@ -97,11 +100,12 @@ export function bindResize(app: HTMLElement): void {
 
     const clamp = (x: number, y: number): { x: number; y: number } => {
       const shell = popover.closest<HTMLElement>('.viewer-shell') ?? app.querySelector<HTMLElement>('.viewer-shell');
-      const shellRect = shell?.getBoundingClientRect();
-      const frameWidth = shell?.clientWidth || shellRect?.width || window.innerWidth;
-      const frameHeight = shell?.clientHeight || shellRect?.height || window.innerHeight;
-      const maxX = Math.max(0, frameWidth - popover.offsetWidth);
-      const maxY = Math.max(0, frameHeight - popover.offsetHeight);
+      const shellRect = shell ? getLocalBoundingClientRect(shell, zoom) : undefined;
+      const popoverRect = getLocalBoundingClientRect(popover, zoom);
+      const frameWidth = shellRect?.width || toLocalCssPx(window.innerWidth, zoom);
+      const frameHeight = shellRect?.height || toLocalCssPx(window.innerHeight, zoom);
+      const maxX = Math.max(0, frameWidth - popoverRect.width);
+      const maxY = Math.max(0, frameHeight - popoverRect.height);
       return {
         x: Math.min(Math.max(x, 0), maxX),
         y: Math.min(Math.max(y, 0), maxY),
@@ -110,8 +114,8 @@ export function bindResize(app: HTMLElement): void {
 
     const onMove = (moveEvent: MouseEvent): void => {
       const next = clamp(
-        startPopupX + (moveEvent.clientX - startClientX),
-        startPopupY + (moveEvent.clientY - startClientY)
+        startPopupX + toLocalCssPx(moveEvent.clientX - startClientX, zoom),
+        startPopupY + toLocalCssPx(moveEvent.clientY - startClientY, zoom)
       );
       popover.style.left = `${next.x}px`;
       popover.style.top = `${next.y}px`;
@@ -119,8 +123,8 @@ export function bindResize(app: HTMLElement): void {
 
     const onUp = (upEvent: MouseEvent): void => {
       const next = clamp(
-        startPopupX + (upEvent.clientX - startClientX),
-        startPopupY + (upEvent.clientY - startClientY)
+        startPopupX + toLocalCssPx(upEvent.clientX - startClientX, zoom),
+        startPopupY + toLocalCssPx(upEvent.clientY - startClientY, zoom)
       );
       state.aiEdit.popupX = next.x;
       state.aiEdit.popupY = next.y;
@@ -135,21 +139,28 @@ export function bindResize(app: HTMLElement): void {
 
 function beginDraggablePanelMove(app: HTMLElement, panel: HTMLElement, event: MouseEvent): void {
   event.preventDefault();
+  const zoom = getElementCssZoom(panel);
   const surface = panel.closest<HTMLElement>('.editor-shell, .viewer-shell') ?? app;
   const startClientX = event.clientX;
   const startClientY = event.clientY;
-  const startX = panel.offsetLeft;
-  const startY = panel.offsetTop;
+  const surfaceRect = getLocalBoundingClientRect(surface, zoom);
+  const panelRect = getLocalBoundingClientRect(panel, zoom);
+  const startX = panelRect.left - surfaceRect.left;
+  const startY = panelRect.top - surfaceRect.top;
   panel.classList.add('is-dragging');
 
-  const clamp = (x: number, y: number): { x: number; y: number } => ({
-    x: Math.min(Math.max(x, 0), Math.max(0, surface.clientWidth - panel.offsetWidth)),
-    y: Math.min(Math.max(y, 0), Math.max(0, surface.clientHeight - panel.offsetHeight)),
-  });
+  const clamp = (x: number, y: number): { x: number; y: number } => {
+    const currentSurface = getLocalBoundingClientRect(surface, zoom);
+    const currentPanel = getLocalBoundingClientRect(panel, zoom);
+    return {
+      x: Math.min(Math.max(x, 0), Math.max(0, currentSurface.width - currentPanel.width)),
+      y: Math.min(Math.max(y, 0), Math.max(0, currentSurface.height - currentPanel.height)),
+    };
+  };
   const move = (moveEvent: MouseEvent): void => {
     const next = clamp(
-      startX + moveEvent.clientX - startClientX,
-      startY + moveEvent.clientY - startClientY
+      startX + toLocalCssPx(moveEvent.clientX - startClientX, zoom),
+      startY + toLocalCssPx(moveEvent.clientY - startClientY, zoom)
     );
     panel.style.left = `${Math.round(next.x)}px`;
     panel.style.top = `${Math.round(next.y)}px`;

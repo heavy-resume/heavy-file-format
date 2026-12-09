@@ -1,5 +1,6 @@
 import './list-value-creation.css';
 import { state } from '../../../state';
+import { getElementCssZoom, getLocalBoundingClientRect, getLocalViewportBounds } from '../../../css-zoom';
 import { getComponentDefs } from '../../../component-defs';
 import { findReusableOwner } from '../../../reusable';
 import { findSortValueOwnerBlock, listValueFields, type ListValueKind } from '../../../sort-values';
@@ -62,13 +63,15 @@ export function placeUseAsMenu(control: HTMLElement): void {
   if (!control.classList.contains('is-use-as-open')) return;
   const menu = control.querySelector<HTMLElement>('.text-use-as-menu');
   if (!menu) return;
+  const zoom = getElementCssZoom(menu);
+  const viewport = getLocalViewportBounds(zoom);
   let top = 0;
-  let bottom = window.innerHeight;
+  let bottom = viewport.height;
   let left = 0;
-  let right = window.innerWidth;
+  let right = viewport.width;
   for (let ancestor = control.parentElement; ancestor; ancestor = ancestor.parentElement) {
     const style = getComputedStyle(ancestor);
-    const rect = ancestor.getBoundingClientRect();
+    const rect = getLocalBoundingClientRect(ancestor, zoom);
     if (/(auto|scroll|hidden|clip)/.test(style.overflowY)) {
       top = Math.max(top, rect.top);
       bottom = Math.min(bottom, rect.bottom);
@@ -78,11 +81,12 @@ export function placeUseAsMenu(control: HTMLElement): void {
       right = Math.min(right, rect.right);
     }
   }
-  const anchor = control.getBoundingClientRect();
+  const anchor = getLocalBoundingClientRect(control, zoom);
   menu.style.maxHeight = `${Math.max(0, Math.min(448, bottom - top - 8))}px`;
   menu.style.maxWidth = `${Math.max(0, right - left - 8)}px`;
-  menu.style.top = `${Math.max(top + 4, Math.min(anchor.bottom + 5, bottom - menu.offsetHeight - 4)) - anchor.top}px`;
-  menu.style.right = `${anchor.right - Math.max(left + 4, Math.min(anchor.right - menu.offsetWidth, right - menu.offsetWidth - 4)) - menu.offsetWidth}px`;
+  const menuRect = getLocalBoundingClientRect(menu, zoom);
+  menu.style.top = `${Math.max(top + 4, Math.min(anchor.bottom + 5, bottom - menuRect.height - 4)) - anchor.top}px`;
+  menu.style.right = `${anchor.right - Math.max(left + 4, Math.min(anchor.right - menuRect.width, right - menuRect.width - 4)) - menuRect.width}px`;
 }
 
 export function closeListValueCreation(control: HTMLElement): void {

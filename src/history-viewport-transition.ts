@@ -1,4 +1,5 @@
 import type { HistoryEditorContext } from './history';
+import { getElementCssZoom, getLocalBoundingClientRect } from './css-zoom';
 
 const HISTORY_SCROLL_TIMEOUT_MS = 900;
 
@@ -66,8 +67,9 @@ function resolveHistoryTarget(root: HTMLElement, context: HistoryEditorContext):
 }
 
 function isFullyVisible(target: HTMLElement, scrollContainer: HTMLElement): boolean {
-  const targetRect = target.getBoundingClientRect();
-  const containerRect = scrollContainer.getBoundingClientRect();
+  const zoom = getElementCssZoom(scrollContainer);
+  const targetRect = getLocalBoundingClientRect(target, zoom);
+  const containerRect = getLocalBoundingClientRect(scrollContainer, zoom);
   const visibleTop = containerRect.top + scrollContainer.clientTop;
   const visibleBottom = visibleTop + scrollContainer.clientHeight;
   return targetRect.top >= visibleTop && targetRect.bottom <= visibleBottom;
@@ -78,8 +80,9 @@ function centerTarget(
   scrollContainer: HTMLElement,
   behavior: ScrollBehavior,
 ): number {
-  const targetRect = target.getBoundingClientRect();
-  const containerRect = scrollContainer.getBoundingClientRect();
+  const zoom = getElementCssZoom(scrollContainer);
+  const targetRect = getLocalBoundingClientRect(target, zoom);
+  const containerRect = getLocalBoundingClientRect(scrollContainer, zoom);
   const destination = Math.min(
     Math.max(0, scrollContainer.scrollHeight - scrollContainer.clientHeight),
     Math.max(

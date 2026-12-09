@@ -7,6 +7,7 @@ import { appendUserChatMessage, buildDocumentEditCliSimRequest, requestDocumentE
 import { resolveBaseComponent } from './component-defs';
 import { findVirtualDirectoryForBlock } from './cli-core/virtual-file-system';
 import { getAiEditComponentGuidance } from './ai-edit-guidance';
+import { getElementCssZoom, getLocalBoundingClientRect, toLocalCssPx } from './css-zoom';
 import type { ChatMessage } from './types';
 
 export function openAiEditPopover(sectionKey: string, blockId: string, frameX: number, frameY: number): void {
@@ -39,9 +40,10 @@ export function closeAiEditPopover(): void {
 
 function clampAiEditPopoverPosition(frameX: number, frameY: number): { x: number; y: number } {
   const shell = document.querySelector<HTMLElement>('.viewer-shell');
-  const shellRect = shell?.getBoundingClientRect();
-  const frameWidth = shell?.clientWidth || shellRect?.width || window.innerWidth;
-  const frameHeight = shell?.clientHeight || shellRect?.height || window.innerHeight;
+  const zoom = getElementCssZoom(shell);
+  const shellRect = shell ? getLocalBoundingClientRect(shell, zoom) : undefined;
+  const frameWidth = shellRect?.width || shell?.clientWidth || toLocalCssPx(window.innerWidth, zoom);
+  const frameHeight = shellRect?.height || shell?.clientHeight || toLocalCssPx(window.innerHeight, zoom);
   const margin = 16;
   const width = Math.min(420, Math.max(0, frameWidth - margin * 2));
   const height = 420;

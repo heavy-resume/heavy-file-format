@@ -1,3 +1,5 @@
+import { normalizeCanvasRotation } from './canvas-rotation';
+
 // Versioned vector drawing data stored in the canvas:<block id> attachment.
 // A drawing is an ordered list of layers (bottom first); each layer holds an
 // ordered list of items replayed bottom to top.
@@ -50,6 +52,8 @@ export interface CanvasShapeItem {
   // Lines only: end markers.
   startHead?: CanvasLineEnd;
   endHead?: CanvasLineEnd;
+  // Rectangles and ellipses only: degrees clockwise around the box center. Absent means 0.
+  rotation?: number;
 }
 
 // Characters [start, end) of a text item drawn at `size` instead of the item's size.
@@ -59,17 +63,25 @@ export interface CanvasTextSizeRange {
   size: number;
 }
 
+// How text lines line up, and which side of the block `at` anchors.
+export type CanvasTextAlign = 'left' | 'center' | 'right';
+
 export interface CanvasTextItem {
   kind: 'text';
   id: string;
   text: string;
-  // Center of the text block.
+  // The block's anchor, vertically centered: its left edge, center, or right
+  // edge, matching `align`.
   at: CanvasPoint;
+  // Absent means center.
+  align?: 'left' | 'right';
   size: number;
   // Optional per-character font sizes, sorted and non-overlapping.
   sizes?: CanvasTextSizeRange[];
   color: string;
   font: string;
+  // Degrees clockwise around `at`. Absent means 0.
+  rotation?: number;
 }
 
 export type CanvasItem = CanvasBrushItem | CanvasFillItem | CanvasShapeItem | CanvasTextItem;
@@ -197,6 +209,7 @@ export function normalizeCanvasItem(value: unknown): CanvasItem | null {
       ...(dash ? { dash } : {}),
       ...(shape === 'line' && startHead ? { startHead } : {}),
       ...(shape === 'line' && endHead ? { endHead } : {}),
+      ...(shape !== 'line' ? optionalRotation(raw.rotation) : {}),
     };
   }
   if (raw.kind === 'text') {
@@ -212,9 +225,31 @@ export function normalizeCanvasItem(value: unknown): CanvasItem | null {
       ...(sizes.length > 0 ? { sizes } : {}),
       color,
       font: typeof raw.font === 'string' && raw.font.trim() ? raw.font.trim() : CANVAS_DEFAULT_FONT,
+      ...(raw.align === 'left' || raw.align === 'right' ? { align: raw.align } : {}),
+      ...optionalRotation(raw.rotation),
     };
   }
   return null;
+}
+
+export function canvasTextAlign(item: Pick<CanvasTextItem, 'align'>): CanvasTextAlign {
+  return item.align ?? 'center';
+}
+
+// Where `at` sits across the block, as a fraction of its width.
+export function canvasTextAnchorFraction(align: CanvasTextAlign): number {
+  return align === 'left' ? 0 : align === 'right' ? 1 : 0.5;
+}
+
+// The item with its alignment set; center is omitted.
+export function withCanvasTextAlign(item: CanvasTextItem, align: CanvasTextAlign): CanvasTextItem {
+  const { align: _previous, ...rest } = item;
+  return align === 'center' ? rest : { ...rest, align };
+}
+
+function optionalRotation(value: unknown): { rotation?: number } {
+  const rotation = normalizeCanvasRotation(Number(value));
+  return rotation === 0 ? {} : { rotation };
 }
 
 // Null when the filter would change nothing.

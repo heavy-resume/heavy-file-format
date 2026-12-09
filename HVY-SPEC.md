@@ -2494,16 +2494,24 @@ Normative configuration and data:
     line's direction at that end; `round` draws a filled dot centered on the
     end point. End markers are drawn solid regardless of `dash`; an absent
     value is a plain end.
+    A `rect` or `ellipse` MAY set `rotation`, in degrees clockwise around
+    the center of its box; it is ignored on a `line`.
   - `text`: a unique string `id`, non-empty `text` (lines separated by
-    `\n`), `at` (the center of the text block), positive font `size` in
+    `\n`), `at` (the block's anchor), positive font `size` in
     logical units, `color`, and `font` (a CSS font family). An optional
     `sizes` array of `{start, end, size}` objects gives characters
     `[start, end)` of `text` (UTF-16 offsets) their own positive font `size`;
     ranges are sorted, MUST NOT overlap, and override the item `size`. Each
     line is as tall as its largest size times the line height, its pieces share
-    one baseline, lines are centered horizontally, and the block is centered
-    vertically on `at`.
+    one baseline, and the block is centered vertically on `at`. An optional
+    `align` of `left`, `center` (the default), or `right` lines up each line's
+    left end, center, or right end on `at`, so `at` is the middle of the
+    block's left edge, its center, or the middle of its right edge. An
+    optional `rotation` turns the block, in degrees clockwise around `at`.
 - `dash` is `solid` (the default), `dashed`, or `dotted`.
+- `rotation` is a finite number of degrees; absent means `0`. Clients SHOULD
+  write it within `(-180, 180]` and omit it when it is `0`. Hit testing,
+  erasing, and outline geometry of a rotated item use its rotated shape.
 - Item `id` values identify items for selection and editing and MUST be unique
   within the drawing.
 - Clients MUST preserve valid drawing data across responsive resizing and MUST
@@ -2517,7 +2525,7 @@ Normative configuration and data:
   and give the others new unique ids. A `shape`
   the sweep touches is first replaced by `brush` items tracing its outline (or
   line) and arrowheads with its `color`, `width`, and `dash`, which are then
-  cut the same way. A `text` item whose block the sweep touches is removed.
+  cut the same way. A `text` item whose (rotated) block the sweep touches is removed.
   Each `fill` item instead gains the eraser path as a cutout of width `w`;
   clients MAY extend the fill's last cutout when the eraser path continues
   from its final point with the same width.

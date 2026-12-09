@@ -1,4 +1,5 @@
 import { state } from './state';
+import { toLocalCssPx } from './css-zoom';
 import type { PaneScrollState } from './types';
 
 export interface ElementScrollAnchor {
@@ -29,7 +30,7 @@ export function restoreElementScrollAnchor(root: HTMLElement, anchor: ElementScr
     const element = root.querySelector<HTMLElement>(anchor.elementSelector);
     const scrollContainer = root.querySelector<HTMLElement>(anchor.scrollContainerSelector);
     if (!element || !scrollContainer) return;
-    scrollContainer.scrollTop += element.getBoundingClientRect().top - anchor.viewportTop;
+    scrollContainer.scrollTop += toLocalCssPx(element.getBoundingClientRect().top - anchor.viewportTop, scrollContainer);
   };
   restore();
   window.requestAnimationFrame(() => {
@@ -109,7 +110,7 @@ export function preserveEditorScrollTop(scrollContainer: HTMLElement, scrollTop:
       tail.setAttribute('aria-hidden', 'true');
       scrollContainer.appendChild(tail);
     }
-    const currentHeight = tail.getBoundingClientRect().height;
+    const currentHeight = toLocalCssPx(tail.getBoundingClientRect().height, scrollContainer);
     tail.style.height = `${Math.ceil(currentHeight + scrollTop - maximumScrollTop + 1)}px`;
   }
   scrollContainer.scrollTop = scrollTop;
@@ -443,7 +444,7 @@ function focusPendingEditorActivation(
   if (activeContent && typeof pending.contentTop === 'number') {
     const displacement = activeContent.getBoundingClientRect().top - pending.contentTop;
     if (scrollContainer && Math.abs(displacement) > 0.5) {
-      scrollContainer.scrollTop += displacement;
+      scrollContainer.scrollTop += toLocalCssPx(displacement, scrollContainer);
     }
   } else if (typeof pending.anchorTop === 'number') {
     const editableTop = anchorTarget.isContentEditable
@@ -451,7 +452,7 @@ function focusPendingEditorActivation(
       : anchorTarget.getBoundingClientRect().top;
     const displacement = editableTop - pending.anchorTop;
     if (scrollContainer && Math.abs(displacement) > 0.5) {
-      scrollContainer.scrollTop += displacement;
+      scrollContainer.scrollTop += toLocalCssPx(displacement, scrollContainer);
     }
   }
   const target = preferredTarget ?? getEditorActivationTarget(block, fallbackTarget, pending.clientX, pending.clientY);

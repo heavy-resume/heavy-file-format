@@ -1,4 +1,5 @@
 import { state, openLinkInlineModal } from './_imports';
+import { getElementCssZoom, getLocalBoundingClientRect, toLocalCssPx } from '../../css-zoom';
 import { getAiEditorDoubleClickDelayMs } from '../../reference-config';
 import { hasComponentInEditorClipboard, hasSectionInEditorClipboard } from '../../editor-clipboard';
 import { findBlockByIds } from '../../block-ops';
@@ -223,15 +224,17 @@ function openEditorContextPopover(app: HTMLElement, event: MouseEvent): void {
     return;
   }
   const modalRoot = target.closest<HTMLElement>('#modalRoot');
-  const shellRect = (modalRoot ?? app.querySelector<HTMLElement>('.editor-shell') ?? app).getBoundingClientRect();
+  const shellElement = modalRoot ?? app.querySelector<HTMLElement>('.editor-shell') ?? app;
+  const zoom = getElementCssZoom(shellElement);
+  const shellRect = getLocalBoundingClientRect(shellElement, zoom);
   event.preventDefault();
   state.contextMenu = {
     kind: 'editor',
     sectionKey,
     ...(blockId ? { blockId } : {}),
     ...(pasteTargetAttrs ? { pasteComponentAttrs: pasteTargetAttrs } : {}),
-    x: Number.isFinite(event.clientX) ? event.clientX - shellRect.left : 16,
-    y: Number.isFinite(event.clientY) ? event.clientY - shellRect.top : 16,
+    x: Number.isFinite(event.clientX) ? toLocalCssPx(event.clientX, zoom) - shellRect.left : 16,
+    y: Number.isFinite(event.clientY) ? toLocalCssPx(event.clientY, zoom) - shellRect.top : 16,
     ...(modalRoot ? { surface: 'modal' as const } : {}),
   };
   renderContextMenuElement(app);
@@ -327,8 +330,11 @@ function openReaderContextPopover(app: HTMLElement, event: MouseEvent | PointerE
     target.dispatchEvent(new CustomEvent(AI_READER_CONTEXT_OPEN_EVENT, { bubbles: true }));
   }
   event.preventDefault();
-  const fallbackRect = (blockElement ?? sectionElement)?.getBoundingClientRect();
-  const shellRect = (app.querySelector<HTMLElement>('.viewer-shell') ?? app).getBoundingClientRect();
+  const shellElement = app.querySelector<HTMLElement>('.viewer-shell') ?? app;
+  const zoom = getElementCssZoom(shellElement);
+  const fallbackTarget = blockElement ?? sectionElement;
+  const fallbackRect = fallbackTarget ? getLocalBoundingClientRect(fallbackTarget, zoom) : undefined;
+  const shellRect = getLocalBoundingClientRect(shellElement, zoom);
   const targetRect = fallbackRect
     ? {
         left: fallbackRect.left - shellRect.left,
@@ -337,8 +343,8 @@ function openReaderContextPopover(app: HTMLElement, event: MouseEvent | PointerE
         height: fallbackRect.height,
       }
     : undefined;
-  const x = Number.isFinite(event.clientX) ? event.clientX - shellRect.left : fallbackRect ? fallbackRect.left - shellRect.left + 16 : 16;
-  const y = Number.isFinite(event.clientY) ? event.clientY - shellRect.top : fallbackRect ? fallbackRect.top - shellRect.top + 16 : 16;
+  const x = Number.isFinite(event.clientX) ? toLocalCssPx(event.clientX, zoom) - shellRect.left : fallbackRect ? fallbackRect.left - shellRect.left + 16 : 16;
+  const y = Number.isFinite(event.clientY) ? toLocalCssPx(event.clientY, zoom) - shellRect.top : fallbackRect ? fallbackRect.top - shellRect.top + 16 : 16;
   state.contextMenu = {
     kind: state.currentView === 'ai' ? 'ai' : 'filter',
     sectionKey,
@@ -576,10 +582,11 @@ function applyBackdropTargetRect(backdrop: HTMLElement, rect: NonNullable<typeof
 
 function placeContextMenuPopover(root: HTMLElement, popover: HTMLElement, x: number, y: number): { x: number; y: number } {
   const margin = 8;
-  const rootRect = root.getBoundingClientRect();
-  const popoverRect = popover.getBoundingClientRect();
-  const rootWidth = root.clientWidth || rootRect.width;
-  const rootHeight = root.clientHeight || rootRect.height;
+  const zoom = getElementCssZoom(root);
+  const rootRect = getLocalBoundingClientRect(root, zoom);
+  const popoverRect = getLocalBoundingClientRect(popover, zoom);
+  const rootWidth = rootRect.width || root.clientWidth;
+  const rootHeight = rootRect.height || root.clientHeight;
   const popoverWidth = popoverRect.width;
   const popoverHeight = popoverRect.height;
   const tightHorizontalSpace = rootWidth <= 520 || popoverWidth + margin * 2 > rootWidth;

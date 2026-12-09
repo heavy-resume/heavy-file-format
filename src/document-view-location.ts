@@ -1,6 +1,7 @@
 import { getActiveStateRuntime, runWithStateRuntime, state } from './state';
 import { restoreVirtualizedBlock, restoreVirtualizedSection } from './section-virtualizer';
 import { openExpandableEditorPanelsToBlock } from './block-ops';
+import { getElementCssZoom, getLocalBoundingClientRect } from './css-zoom';
 
 interface DocumentViewLocation {
   sectionKey: string;
@@ -52,8 +53,9 @@ export function restoreEditorViewLocation(root: HTMLElement, location: DocumentV
       `[data-section-key="${sectionKey}"][data-block-id="${blockId}"]`
     ) : null) ?? scroller.querySelector<HTMLElement>(`[data-editor-section="${sectionKey}"]`);
     if (!target) return;
-    const rect = target.getBoundingClientRect();
-    scroller.scrollTop += rect.top - scroller.getBoundingClientRect().top
+    const zoom = getElementCssZoom(scroller);
+    const rect = getLocalBoundingClientRect(target, zoom);
+    scroller.scrollTop += rect.top - getLocalBoundingClientRect(scroller, zoom).top
       + rect.height * location.blockFraction - scroller.clientHeight * location.viewportFraction;
     // Render restoration retains this object for its deferred animation-frame work.
     state.paneScroll.editorTop = scroller.scrollTop;

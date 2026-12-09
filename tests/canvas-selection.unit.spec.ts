@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import type { CanvasDrawing, CanvasItem } from '../src/plugins/canvas/canvas-drawing-format';
 import { collectGuideTargets, snapBoundsToGuides, snapPointToGuides } from '../src/plugins/canvas/canvas-guides';
-import { findItemsInBox, findTopmostItem, resizeBounds, transformItem } from '../src/plugins/canvas/canvas-selection';
+import { rotateItem } from '../src/plugins/canvas/canvas-rotation';
+import { findItemsInBox, findTopmostItem, frameCenter, resizeBounds, selectionFrame, transformInFrame, transformItem } from '../src/plugins/canvas/canvas-selection';
 import { applySizeToRuns, runsToLines, runsToTextFields, textItemRuns } from '../src/plugins/canvas/canvas-text-runs';
 
 const box: CanvasItem = { kind: 'shape', id: 'shape-box', shape: 'rect', from: { x: 100, y: 100 }, to: { x: 200, y: 160 }, color: '#111111', width: 2 };
@@ -28,6 +29,14 @@ describe('canvas selection', () => {
     expect(findTopmostItem(drawing, new Set(['below', 'above']), { x: 600, y: 300 }, 3)).toBeNull();
   });
 
+  test('left-aligned text reaches right from its anchor, so clicks left of the anchor miss it', () => {
+    const leftLabel: CanvasItem = { ...label, align: 'left' } as CanvasItem;
+    const drawing = twoLayers([leftLabel], []);
+
+    expect(findTopmostItem(drawing, new Set(['below']), { x: 440, y: 50 }, 1)?.item.id).toBe('text-label');
+    expect(findTopmostItem(drawing, new Set(['below']), { x: 360, y: 50 }, 1)).toBeNull();
+  });
+
   test('a selection box picks only items entirely inside it, on selected layers', () => {
     const drawing = twoLayers([box, arrow], [scribble, label]);
 
@@ -48,6 +57,55 @@ describe('canvas selection', () => {
     const to = { left: 120, top: 120, right: 240, bottom: 160 };
 
     expect(transformItem(scribble, from, to)).toEqual({ ...scribble, points: [{ x: 120, y: 120 }, { x: 240, y: 160 }] });
+  });
+});
+
+describe('canvas rotation', () => {
+  // 100 x 50 box around (50, 25), turned a quarter turn clockwise: it covers x 25..75 and y -25..75.
+  const turnedBox: CanvasItem = { kind: 'shape', id: 'shape-turned', shape: 'rect', from: { x: 0, y: 0 }, to: { x: 100, y: 50 }, color: '#111111', width: 2, rotation: 90 };
+
+  test('clicks and selection boxes use the turned box, not the stored one', () => {
+    const drawing = twoLayers([turnedBox], []);
+
+    expect(findTopmostItem(drawing, new Set(['below']), { x: 50, y: 70 }, 1)?.item.id).toBe('shape-turned');
+    expect(findTopmostItem(drawing, new Set(['below']), { x: 95, y: 25 }, 1)).toBeNull();
+    expect(findItemsInBox(drawing, new Set(['below']), { left: 20, top: -30, right: 80, bottom: 80 })).toEqual(['shape-turned']);
+  });
+
+  test('before, turn a box and a stroke a quarter turn around a shared center, after: the box gains rotation and the stroke turns its points', () => {
+    const box: CanvasItem = { kind: 'shape', id: 'shape-box', shape: 'rect', from: { x: 0, y: 0 }, to: { x: 20, y: 20 }, color: '#111111', width: 2 };
+    const stroke: CanvasItem = { kind: 'brush', id: 'brush-stroke', color: '#111111', width: 4, points: [{ x: 100, y: 0 }, { x: 100, y: 50 }] };
+    const pivot = { x: 50, y: 50 };
+
+    expect(rotateItem(box, pivot, 90)).toEqual({ ...box, from: { x: expect.closeTo(80), y: expect.closeTo(0) }, to: { x: expect.closeTo(100), y: expect.closeTo(20) }, rotation: 90 });
+    expect(rotateItem(stroke, pivot, 90)).toEqual({ ...stroke, points: [{ x: expect.closeTo(100), y: expect.closeTo(100) }, { x: expect.closeTo(50), y: expect.closeTo(100) }] });
+    expect(rotateItem(turnedBox, { x: 50, y: 25 }, 270)).toEqual({ ...turnedBox, rotation: undefined });
+  });
+
+  test('before, drag the east handle of a single turned box, after: it grows along its own width and keeps its rotation', () => {
+    const frame = selectionFrame([turnedBox])!;
+
+    const resized = transformInFrame(turnedBox, frame, { left: 0, top: 0, right: 140, bottom: 50 });
+
+    // The east side moved 40 along the box's width, which now points down.
+    expect(resized).toEqual({ ...turnedBox, from: { x: expect.closeTo(-20), y: expect.closeTo(20) }, to: { x: expect.closeTo(120), y: expect.closeTo(70) }, rotation: 90 });
+  });
+
+  test('a single turned left-aligned text keeps its handles on the text: the frame turns around its anchor', () => {
+    const leftTurned: CanvasItem = { ...label, align: 'left', rotation: 90 } as CanvasItem;
+
+    const frame = selectionFrame([leftTurned])!;
+
+    expect(frame.origin).toEqual({ x: 400, y: 50 });
+    // Its block reaches right from the anchor, so turned clockwise it reaches down.
+    expect(frameCenter(frame).x).toBeCloseTo(400, 6);
+    expect(frameCenter(frame).y).toBeGreaterThan(50);
+  });
+
+  test('before, stretch a group twice as wide, after: a turned box in it doubles its height, which now lies across', () => {
+    const resized = transformItem(turnedBox, { left: 0, top: 0, right: 100, bottom: 100 }, { left: 0, top: 0, right: 200, bottom: 100 });
+
+    expect(resized).toEqual({ ...turnedBox, from: { x: expect.closeTo(50), y: expect.closeTo(-25) }, to: { x: expect.closeTo(150), y: expect.closeTo(75) } });
   });
 });
 

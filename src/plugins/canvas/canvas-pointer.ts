@@ -1,4 +1,4 @@
-import type { CanvasBrushItem, CanvasDrawing, CanvasItem, CanvasPoint, CanvasShapeItem, CanvasShapeType, CanvasTextItem } from './canvas-drawing-format';
+import type { CanvasBrushItem, CanvasDrawing, CanvasItem, CanvasPoint, CanvasShapeItem, CanvasShapeType, CanvasTextAlign, CanvasTextItem } from './canvas-drawing-format';
 import { cloneDrawing, findCanvasLayer, withCanvasLayerItems } from './canvas-drawing-format';
 import { eraseCanvasDrawing } from './canvas-erase';
 import {
@@ -12,20 +12,27 @@ import {
   type CanvasGuideTargets,
 } from './canvas-guides';
 import { addCanvasLineSample, fitCanvasLine, LINE_SAMPLE_INTERVAL_MS } from './canvas-line-fit';
+import { itemRotation, rotateItem } from './canvas-rotation';
 import {
   boundsFromPoints,
-  boxHandles,
   findItemsInBox,
   findTopmostItem,
+  frameCenter,
+  frameHandles,
+  frameRotateHandles,
   hitItem,
   resizeBounds,
-  transformItem,
+  selectionFrame,
+  toFrame,
+  transformInFrame,
   translateItem,
   unionBounds,
   type CanvasBounds,
   type CanvasSelectableItem,
+  type CanvasSelectionFrame,
 } from './canvas-selection';
-import { constrainShapeEnd, containingBox, hitShapeHandle, resizeShape, shapeBounds, snapToShapeOutline, type CanvasHandle } from './canvas-shapes';
+import { constrainShapeEnd, containingBox, hitShapeHandle, hitTextInterior, resizeShape, shapeBounds, snapToShapeOutline, textAnchorInBox, type CanvasHandle } from './canvas-shapes';
+import type { CanvasHandleMode } from './canvas-paint';
 import type { CanvasLineStyle, CanvasTool } from './canvas-toolbar';
 
 // Pointer and keyboard interaction for the drawing surface. The host owns the
@@ -57,15 +64,19 @@ export interface CanvasPointerHost {
   select(itemIds: string[]): void;
   setPreview(item: CanvasItem | null): void;
   setOverlay(patch: Partial<CanvasOverlayState>): void;
-  pointFromEvent(event: PointerEvent): CanvasPoint;
+  pointFromEvent(event: MouseEvent): CanvasPoint;
   unitsPerPixel(): number;
   color(): string;
   strokeWidth(): number;
   lineStyle(): CanvasLineStyle;
   textSize(): number;
-  // Opens the text editor for an existing item, or for new text at `at`.
-  editText(existing: CanvasTextItem | null, at: CanvasPoint): void;
+  // The alignment new text uses.
+  textAlign(): CanvasTextAlign;
+  // Opens the text editor for an existing item, or for new text at `at` turned by `rotation`.
+  editText(existing: CanvasTextItem | null, at: CanvasPoint, rotation: number): void;
   isEditingText(): boolean;
+  handleMode(): CanvasHandleMode;
+  toggleHandleMode(): void;
   stopEditingText(): void;
   newItemId(prefix: string): string;
 }
@@ -91,7 +102,9 @@ type Gesture =
     lastSampleAt: number;
   }
   | { kind: 'line-handle'; before: CanvasDrawing; original: CanvasShapeItem; handle: CanvasHandle; snapping: Snapping }
-  | { kind: 'box'; before: CanvasDrawing; originals: CanvasSelectableItem[]; bounds: CanvasBounds; handle: CanvasHandle; snapping: Snapping }
+  | { kind: 'box'; before: CanvasDrawing; originals: CanvasSelectableItem[]; frame: CanvasSelectionFrame; handle: CanvasHandle; snapping: Snapping }
+  // Turns the selection around `pivot` by the pointer's angle change from `startAngle` (degrees).
+  | { kind: 'rotate'; before: CanvasDrawing; originals: CanvasSelectableItem[]; pivot: CanvasPoint; startAngle: number; frameRotation: number }
   | {
     kind: 'move';
     before: CanvasDrawing;
@@ -111,6 +124,10 @@ type Gesture =
 const DRAG_THRESHOLD_PX = 4;
 const HANDLE_RADIUS_PX = 9;
 const BODY_TOLERANCE_PX = 6;
+// Text's outline band reaches this far inside its block; clicks further in edit the text.
+const TEXT_BORDER_INSET_PX = 4;
+// Shift snaps rotation to multiples of this many degrees.
+const ROTATE_SNAP_DEGREES = 15;
 // Reach for attaching a line end to a box or ellipse outline.
 const OUTLINE_SNAP_PX = 14;
 // A drawn line stays straight while its samples are within this many screen
@@ -124,6 +141,10 @@ const SHAPE_TOOLS: Partial<Record<CanvasTool, CanvasShapeType>> = { rect: 'rect'
 // Holding Cmd or Alt places points freely.
 function snappingDisabled(event: PointerEvent): boolean {
   return event.altKey || event.metaKey;
+}
+
+function angleDegrees(point: CanvasPoint, pivot: CanvasPoint): number {
+  return (Math.atan2(point.y - pivot.y, point.x - pivot.x) * 180) / Math.PI;
 }
 
 export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting(): boolean; cancel(): void } {
@@ -171,7 +192,8 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
     }
     let snapped = outline.point;
     let lines: CanvasGuideLines = NO_GUIDE_LINES;
-    if (outline.shape.shape === 'rect') {
+    // Axis guides only make sense along an upright box's edges.
+    if (outline.shape.shape === 'rect' && itemRotation(outline.shape) === 0) {
       const { left, top, right, bottom } = shapeBounds(outline.shape);
       const onVerticalEdge = snapped.x === left || snapped.x === right;
       const aligned = snapPointToGuides(snapped, snapping.targets, GUIDE_SNAP_PX * unit, snapping.hold, { x: !onVerticalEdge, y: onVerticalEdge });
@@ -228,18 +250,25 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
     if (selection.length === 0) return null;
     const unit = host.unitsPerPixel();
     const single = selection.length === 1 ? selection[0]! : null;
-    if (single?.kind === 'shape' && single.shape === 'line') {
+    const frame = selectionFrame(selection)!;
+    const handleAt = (handles: Array<{ handle: CanvasHandle; point: CanvasPoint }>) =>
+      handles.find((entry) => Math.hypot(entry.point.x - point.x, entry.point.y - point.y) <= HANDLE_RADIUS_PX * unit)?.handle;
+    if (host.handleMode() === 'rotate') {
+      if (handleAt(frameRotateHandles(frame))) {
+        const pivot = frameCenter(frame);
+        return { kind: 'rotate', before: cloneDrawing(host.getDrawing()), originals: selection, pivot, startAngle: angleDegrees(point, pivot), frameRotation: frame.rotation };
+      }
+    } else if (single?.kind === 'shape' && single.shape === 'line') {
       const handle = hitShapeHandle(single, point, HANDLE_RADIUS_PX * unit);
       if (handle) return { kind: 'line-handle', before: cloneDrawing(host.getDrawing()), original: single, handle, snapping: startSnapping([single.id]) };
     } else {
-      const bounds = unionBounds(selection)!;
-      const handle = boxHandles(bounds).find((entry) => Math.hypot(entry.point.x - point.x, entry.point.y - point.y) <= HANDLE_RADIUS_PX * unit)?.handle;
-      if (handle) return { kind: 'box', before: cloneDrawing(host.getDrawing()), originals: selection, bounds, handle, snapping: startSnapping(selection.map((item) => item.id)) };
+      const handle = handleAt(frameHandles(frame));
+      if (handle) return { kind: 'box', before: cloneDrawing(host.getDrawing()), originals: selection, frame, handle, snapping: startSnapping(selection.map((item) => item.id)) };
     }
     const clicked = selection.find((item) => hitItem(item, point, BODY_TOLERANCE_PX * unit));
     if (!clicked) return null;
     const removes = event.shiftKey && host.tool() === 'select' ? clicked.id : null;
-    const edits = !event.shiftKey && single?.kind === 'text' ? single : null;
+    const edits = !event.shiftKey && single?.kind === 'text' && hitTextInterior(single, point, TEXT_BORDER_INSET_PX * unit) ? single : null;
     return startMove(point, selection, removes, edits);
   };
 
@@ -294,9 +323,13 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
   };
 
   const updateHover = (event: PointerEvent) => {
-    const hit = host.tool() === 'select' && host.canSelect()
-      ? findTopmostItem(host.getDrawing(), host.selectionLayerIds(), host.pointFromEvent(event), BODY_TOLERANCE_PX * host.unitsPerPixel())
-      : null;
+    const selecting = host.tool() === 'select' && host.canSelect();
+    const point = host.pointFromEvent(event);
+    const unit = host.unitsPerPixel();
+    const frame = selecting && host.handleMode() === 'rotate' ? selectionFrame(host.selectedItems()) : null;
+    const overRotateHandle = !!frame && frameRotateHandles(frame).some((entry) => Math.hypot(entry.point.x - point.x, entry.point.y - point.y) <= HANDLE_RADIUS_PX * unit);
+    canvas.classList.toggle('is-over-rotate-handle', overRotateHandle);
+    const hit = selecting ? findTopmostItem(host.getDrawing(), host.selectionLayerIds(), point, BODY_TOLERANCE_PX * unit) : null;
     const next = hit?.item.id ?? null;
     canvas.classList.toggle('is-over-item', next !== null);
     if (next === hoverId) return;
@@ -376,11 +409,20 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
       return;
     }
     if (gesture.kind === 'box') {
-      const target = free ? point : snapPoint(point, gesture.snapping);
-      if (free) host.setOverlay({ guides: NO_GUIDE_LINES });
-      const bounds = resizeBounds(gesture.bounds, gesture.handle, target, event.shiftKey, 2 * host.unitsPerPixel());
-      const from = gesture.bounds;
-      host.showDrawing(replaceItems(gesture.before, new Map(gesture.originals.map((item) => [item.id, transformItem(item, from, bounds)]))));
+      const { frame } = gesture;
+      // Guides are upright, so a rotated frame resizes freely.
+      const snaps = !free && frame.rotation === 0;
+      const target = snaps ? snapPoint(point, gesture.snapping) : point;
+      if (!snaps) host.setOverlay({ guides: NO_GUIDE_LINES });
+      const box = resizeBounds(frame.box, gesture.handle, toFrame(frame, target), event.shiftKey, 2 * host.unitsPerPixel());
+      host.showDrawing(replaceItems(gesture.before, new Map(gesture.originals.map((item) => [item.id, transformInFrame(item, frame, box)]))));
+      return;
+    }
+    if (gesture.kind === 'rotate') {
+      let degrees = angleDegrees(point, gesture.pivot) - gesture.startAngle;
+      if (event.shiftKey) degrees = Math.round((gesture.frameRotation + degrees) / ROTATE_SNAP_DEGREES) * ROTATE_SNAP_DEGREES - gesture.frameRotation;
+      const { pivot } = gesture;
+      host.showDrawing(replaceItems(gesture.before, new Map(gesture.originals.map((item) => [item.id, rotateItem(item, pivot, degrees)]))));
       return;
     }
     if (Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) < DRAG_THRESHOLD_PX * host.unitsPerPixel() && !gesture.moved) return;
@@ -424,10 +466,12 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
       if (host.selectedItems().length > 0) {
         host.select([]);
       } else if (host.tool() === 'text') {
+        // Text started inside a box anchors on the box's side matching its
+        // alignment (or its center), at the box's rotation.
         const layer = findCanvasLayer(host.getDrawing(), host.activeLayerId());
         const box = layer ? containingBox(layer.items, finished.start) : null;
-        const bounds = box ? shapeBounds(box) : null;
-        host.editText(null, bounds ? { x: (bounds.left + bounds.right) / 2, y: (bounds.top + bounds.bottom) / 2 } : finished.start);
+        if (box) host.editText(null, textAnchorInBox(box, host.textAlign(), box.width / 2 + host.textSize() / 2), itemRotation(box));
+        else host.editText(null, finished.start, 0);
       }
       return;
     }
@@ -440,8 +484,8 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
       host.select([draft.id]);
       return;
     }
-    if (finished.kind === 'line-handle' || finished.kind === 'box') {
-      host.commit(finished.kind === 'box' ? 'Resize' : 'Adjust shape', finished.before);
+    if (finished.kind === 'line-handle' || finished.kind === 'box' || finished.kind === 'rotate') {
+      host.commit({ 'line-handle': 'Adjust shape', box: 'Resize', rotate: 'Rotate' }[finished.kind], finished.before);
       return;
     }
     if (finished.moved) {
@@ -449,8 +493,22 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
     } else if (finished.clickRemovesId) {
       host.select(host.selectedItems().map((item) => item.id).filter((id) => id !== finished.clickRemovesId));
     } else if (finished.clickEditsText) {
-      host.editText(finished.clickEditsText, finished.clickEditsText.at);
+      host.editText(finished.clickEditsText, finished.clickEditsText.at, itemRotation(finished.clickEditsText));
     }
+  };
+
+  // With the Select tool, double-clicking the selection switches its handles
+  // between resizing and rotating. Inside text, the double-click edits the
+  // text instead (its second click opens the editor); text's outline toggles.
+  const onDoubleClick = (event: MouseEvent) => {
+    if (host.tool() !== 'select' || !host.canSelect() || event.shiftKey || host.isEditingText()) return;
+    const point = host.pointFromEvent(event);
+    const unit = host.unitsPerPixel();
+    const onSelection = host.selectedItems().some((item) =>
+      hitItem(item, point, BODY_TOLERANCE_PX * unit) && !(item.kind === 'text' && hitTextInterior(item, point, TEXT_BORDER_INSET_PX * unit)));
+    if (!onSelection) return;
+    event.preventDefault();
+    host.toggleHandleMode();
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -487,6 +545,7 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
     host.setOverlay({ hoverId: null });
   });
   canvas.addEventListener('keydown', onKeyDown);
+  canvas.addEventListener('dblclick', onDoubleClick);
 
   // Abandons the gesture in progress and undoes its live preview, for example
   // when a second finger turns the touch into a pinch.

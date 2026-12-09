@@ -1,4 +1,5 @@
 import { closeIcon, plusIcon, settingsIcon } from '../../icons';
+import { toLocalCssPx } from '../../css-zoom';
 import type { CanvasLayer } from './canvas-drawing-format';
 import { canvasEyeIcon, canvasEyeOffIcon, canvasGripIcon, canvasLockIcon, canvasUnlockIcon } from './canvas-icons';
 import { makeActionButton } from './canvas-toolbar';
@@ -127,7 +128,7 @@ function startReorder(
   placeIndicator();
 
   const onMove = (moveEvent: PointerEvent) => {
-    row.style.transform = `translateY(${moveEvent.clientY - startY}px)`;
+    row.style.transform = `translateY(${toLocalCssPx(moveEvent.clientY - startY, row)}px)`;
     // The row lands after every other row whose middle the pointer is below.
     target = midpoints.filter((midpoint, index) => index !== displayIndex && moveEvent.clientY > midpoint).length;
     placeIndicator();

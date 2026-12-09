@@ -8,6 +8,7 @@ import { recordHistory } from '../../../history';
 import { syncReusableTemplateForBlock } from '../../../reusable';
 import { getRefreshReaderPanels, getRenderApp, state } from '../../../state';
 import { arrowDownIcon, arrowLeftIcon, arrowRightIcon, arrowUpIcon, cameraIcon, closeIcon } from '../../../icons';
+import { getElementCssZoom, getLocalBoundingClientRect } from '../../../css-zoom';
 import { captureImageAttachmentResolutionContext, getImageAttachmentReferenceCount, getImageBlobUrl, hasImageAttachmentSource, IMAGE_ATTACHMENT_ACCEPT, openImageCameraCapture, removeImageAttachmentIfLastReference, renderImageAttachmentPicker, renderImageElement, resolveImageBlobUrl, storeImageAttachment, type ImageAttachmentResolutionContext } from '../image/image';
 import { isAllowedImageAttachmentMediaType, prepareImageAttachmentBytes, resolveDocumentImageAttachmentMaxDimensions } from '../../../image-attachments';
 import { downloadBlob } from '../../../utils';
@@ -550,8 +551,9 @@ async function hydrateCarouselSlideImage(
 }
 
 export function getCarouselSlideScrollLeft(track: HTMLElement, slide: HTMLElement): number {
-  const trackRect = track.getBoundingClientRect();
-  const slideRect = slide.getBoundingClientRect();
+  const zoom = getElementCssZoom(track);
+  const trackRect = getLocalBoundingClientRect(track, zoom);
+  const slideRect = getLocalBoundingClientRect(slide, zoom);
   return track.scrollLeft + slideRect.left - trackRect.left;
 }
 

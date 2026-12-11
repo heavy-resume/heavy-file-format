@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 
 import { createEditorRenderer } from '../src/editor/render';
+import { renderContainerEditor } from '../src/editor/components/container/container';
 import { defaultBlockSchema } from '../src/document-factory';
 import type { ComponentRenderHelpers, ReaderBlockRenderOptions } from '../src/editor/component-helpers';
 import type { VisualBlock, VisualSection } from '../src/editor/types';
@@ -395,6 +396,82 @@ test('passive editor skips collapsed expandable content and rebuilds it on expan
   const previewHtml = renderer.renderPassiveEditorBlock(section.key, block, [section]);
   expect(previewHtml).toContain('Fake content');
   expect(renderedIds).toEqual(['fake-content']);
+});
+
+test('container renders noSave toggle in block meta fields rather than inline editor', () => {
+  const block = {
+    id: 'block-container',
+    text: '',
+    schemaMode: false,
+    schema: {
+      ...defaultBlockSchema('container'),
+      id: 'fake-runtime-container',
+      noSave: true,
+    },
+  } satisfies VisualBlock;
+  const section = createSection([block]);
+  const helpers = {
+    escapeAttr: escapeHtml,
+    escapeHtml,
+    ensureContainerBlocks: () => {},
+    renderEditorNestedBlocks: () => '',
+    renderAddComponentPicker: () => '',
+  } as unknown as ComponentRenderHelpers;
+  const renderer = createEditorRenderer({
+    documentExtension: '.hvy',
+    documentMeta: {},
+    documentSections: [section],
+    showAdvancedEditor: false,
+    addComponentBySection: {},
+    activeEditorBlock: null,
+    aiEditorHostBlock: null,
+    aiEditorHostSectionKey: null,
+    componentPlacement: null,
+    pendingEditorActivation: null,
+    expandableEditorPanels: {},
+    readerExpandableState: {},
+    editorSidebarHelpDismissed: true,
+    currentView: 'editor',
+    responsivePreview: 'full',
+    mobileAdjustmentMode: false,
+    openTemplateDefinitionKeys: [],
+    openTextLineStyleName: null,
+    paragraphStyleRecentNames: [],
+    pdfStylePresets: [],
+    pdfStylePresetId: null,
+  }, {
+    escapeAttr: escapeHtml,
+    escapeHtml,
+    flattenSections: (sections) => sections,
+    renderReaderBlock: () => '',
+    renderReusableSectionOptions: () => '',
+    renderOption: () => '',
+    resolveBaseComponent: (componentName) => componentName,
+    ensureContainerBlocks: () => {},
+    ensureComponentListBlocks: () => {},
+    ensureExpandableBlocks: () => {},
+    ensureGridItems: () => {},
+    isActiveEditorSectionTitle: () => false,
+    isActiveEditorBlock: () => false,
+    isDefaultUntitledSectionTitle: () => false,
+    formatSectionTitle: (title) => title,
+    findSectionByKey: () => section,
+    buildSectionRenderSequence: (targetSection) => targetSection.blocks.map((targetBlock) => ({ kind: 'block' as const, block: targetBlock })),
+    getComponentDefs: () => [],
+    getSectionDefs: () => [],
+    getThemeConfig: () => ({ colors: {} }),
+    getComponentRenderHelpers: () => helpers,
+    isBuiltinComponent: () => false,
+  });
+
+  const expectedMetaHtml = renderer.renderBlockMetaFields(section.key, block);
+  expect(expectedMetaHtml).toContain("<span>Don't save contents</span>");
+  expect(expectedMetaHtml).toContain('data-field="block-container-no-save"');
+  expect(expectedMetaHtml).toContain('checked');
+
+  const expectedInlineHtml = renderContainerEditor(section.key, block, helpers);
+  expect(expectedInlineHtml).not.toContain('block-container-no-save');
+  expect(expectedInlineHtml).not.toContain("Don't save contents");
 });
 
 function escapeHtml(value: string): string {

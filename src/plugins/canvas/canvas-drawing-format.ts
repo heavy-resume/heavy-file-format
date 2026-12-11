@@ -47,6 +47,8 @@ export interface CanvasShapeItem {
   // Lines only: quadratic curve control point. Absent means straight.
   control?: CanvasPoint;
   color: string;
+  // Rectangles and ellipses only: interior fill color. Absent means unfilled.
+  fillColor?: string;
   width: number;
   dash?: CanvasDash;
   // Lines only: end markers.
@@ -195,6 +197,7 @@ export function normalizeCanvasItem(value: unknown): CanvasItem | null {
     const shape = raw.shape === 'rect' || raw.shape === 'ellipse' || raw.shape === 'line' ? raw.shape : null;
     if (!from || !to || !shape || typeof raw.id !== 'string' || !raw.id) return null;
     const control = shape === 'line' ? normalizePoint(raw.control) : null;
+    const fillColor = shape !== 'line' && typeof raw.fillColor === 'string' && raw.fillColor.trim() ? raw.fillColor.trim() : null;
     const startHead = normalizeLineEnd(raw.startHead);
     const endHead = normalizeLineEnd(raw.endHead);
     return {
@@ -205,6 +208,7 @@ export function normalizeCanvasItem(value: unknown): CanvasItem | null {
       to,
       ...(control ? { control } : {}),
       color,
+      ...(fillColor ? { fillColor } : {}),
       width: finiteNumber(raw.width, 4, 1, CANVAS_MAX_STROKE_WIDTH),
       ...(dash ? { dash } : {}),
       ...(shape === 'line' && startHead ? { startHead } : {}),

@@ -6,8 +6,9 @@ import { cloneReusableBlock, createEmptyBlock, coerceAlign, getReusableTemplateB
 import { recordHistory } from '../../history';
 import { syncReusableTemplateForBlock, findReusableOwner } from '../../reusable';
 import { applyImagePreset, deleteCurrentImageAttachment, deleteUnusedImageAttachment, handleImageUpload, openImageAltTextModal, openImageAttachmentPickerModal, openImageCameraCapture, useExistingImageAttachment } from '../../editor/components/image/image';
+import { getImageAttachment } from '../../attachments';
 import { configurePluginBlock } from '../../plugins/plugin-block';
-import { makeId } from '../../utils';
+import { downloadAttachmentFile, makeId } from '../../utils';
 import { openReusableTemplateModalIfNeeded } from './reusable-template';
 import { prepareTextFillIn, removeTextFillInMarkers } from '../../text-fill-in';
 import { isPdfAllowedComponentInstance, isPdfDocument } from '../../pdf-document-capabilities';
@@ -182,7 +183,16 @@ const openImageAltModal: ActionHandler = ({ app, actionButton, sectionKey, block
 const downloadImage: ActionHandler = ({ actionButton }) => {
   const url = actionButton.dataset.imageDownloadUrl ?? '';
   const filename = actionButton.dataset.imageDownloadFilename ?? '';
-  if (!url || !filename) {
+  if (!filename) {
+    return;
+  }
+  const attachment = getImageAttachment(state.document, filename);
+  if (attachment && attachment.bytes.length > 0) {
+    const mediaType = typeof attachment.meta.mediaType === 'string' ? attachment.meta.mediaType : 'application/octet-stream';
+    downloadAttachmentFile(filename, attachment.bytes, mediaType, actionButton);
+    return;
+  }
+  if (!url) {
     return;
   }
   const anchor = document.createElement('a');

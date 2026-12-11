@@ -284,13 +284,22 @@ export function snapToShapeOutline(
   return best ? { point: best.point, shape: best.shape } : null;
 }
 
-// The rectangle or ellipse containing the point, topmost first, for centering text in boxes.
+// The rectangle or ellipse containing the point, topmost first.
 export function containingBox(items: CanvasItem[], point: CanvasPoint): (CanvasRotatableItem & { kind: 'shape' }) | null {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]!;
     if (item.kind !== 'shape' || item.shape === 'line') continue;
     const { left, top, right, bottom } = shapeBounds(item);
     const local = toItemFrame(item, point);
+    if (item.shape === 'ellipse') {
+      const rx = (right - left) / 2;
+      const ry = (bottom - top) / 2;
+      if (rx <= 0 || ry <= 0) continue;
+      const nx = (local.x - (left + right) / 2) / rx;
+      const ny = (local.y - (top + bottom) / 2) / ry;
+      if (nx * nx + ny * ny < 1) return item as CanvasRotatableItem & { kind: 'shape' };
+      continue;
+    }
     if (local.x > left && local.x < right && local.y > top && local.y < bottom) return item as CanvasRotatableItem & { kind: 'shape' };
   }
   return null;

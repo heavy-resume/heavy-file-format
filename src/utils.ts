@@ -81,6 +81,27 @@ export function downloadBlob(filename: string, blob: Blob): void {
   URL.revokeObjectURL(url);
 }
 
+// Dispatches a cancelable `hvy:download-attachment` event so embedded desktop
+// hosts (Electron / Tauri) can handle saving natively, falling back to a browser
+// blob download when unhandled.
+export function downloadAttachmentFile(
+  filename: string,
+  bytes: Uint8Array,
+  mediaType = 'application/octet-stream',
+  target: EventTarget = window.document,
+): void {
+  const safeBytes = Uint8Array.from(bytes);
+  const downloadEvent = new CustomEvent('hvy:download-attachment', {
+    bubbles: true,
+    cancelable: true,
+    detail: { filename, mediaType, bytes: safeBytes },
+  });
+  target.dispatchEvent(downloadEvent);
+  if (!downloadEvent.defaultPrevented) {
+    downloadBlob(filename, new Blob([safeBytes], { type: mediaType }));
+  }
+}
+
 export function sanitizeOptionalId(input: string): string {
   const cleaned = input
     .trim()

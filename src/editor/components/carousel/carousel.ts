@@ -11,7 +11,7 @@ import { arrowDownIcon, arrowLeftIcon, arrowRightIcon, arrowUpIcon, cameraIcon, 
 import { getElementCssZoom, getLocalBoundingClientRect } from '../../../css-zoom';
 import { captureImageAttachmentResolutionContext, getImageAttachmentReferenceCount, getImageBlobUrl, hasImageAttachmentSource, IMAGE_ATTACHMENT_ACCEPT, openImageCameraCapture, removeImageAttachmentIfLastReference, renderImageAttachmentPicker, renderImageElement, resolveImageBlobUrl, storeImageAttachment, type ImageAttachmentResolutionContext } from '../image/image';
 import { isAllowedImageAttachmentMediaType, prepareImageAttachmentBytes, resolveDocumentImageAttachmentMaxDimensions } from '../../../image-attachments';
-import { downloadBlob } from '../../../utils';
+import { downloadAttachmentFile } from '../../../utils';
 
 interface CarouselRuntimeState {
   index: number;
@@ -366,16 +366,7 @@ function handleCarouselClick(event: Event): void {
     const attachment = getImageAttachment(state.document, image.imageFile);
     if (!attachment || attachment.bytes.length === 0) return;
     const mediaType = typeof attachment.meta.mediaType === 'string' ? attachment.meta.mediaType : 'application/octet-stream';
-    const bytes = Uint8Array.from(attachment.bytes);
-    const downloadEvent = new CustomEvent('hvy:download-attachment', {
-      bubbles: true,
-      cancelable: true,
-      detail: { filename: image.imageFile, mediaType, bytes },
-    });
-    button.dispatchEvent(downloadEvent);
-    if (!downloadEvent.defaultPrevented) {
-      downloadBlob(image.imageFile, new Blob([bytes], { type: mediaType }));
-    }
+    downloadAttachmentFile(image.imageFile, attachment.bytes, mediaType, button);
     return;
   }
   const nextImages = [...block.schema.carouselImages];

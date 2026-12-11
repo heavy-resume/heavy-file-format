@@ -1,5 +1,5 @@
 import type { JsonObject } from '../../hvy/types';
-import { settingsIcon } from '../../icons';
+import { downloadIcon, settingsIcon } from '../../icons';
 import { canvasTextAlign, type CanvasDash, type CanvasLineEnd, type CanvasTextAlign } from './canvas-drawing-format';
 import {
   canvasArrowIcon,
@@ -7,6 +7,7 @@ import {
   canvasEllipseIcon,
   canvasEraserIcon,
   canvasFillIcon,
+  canvasNoFillIcon,
   canvasLineBodyIcon,
   canvasLineHeadIcon,
   canvasRectIcon,
@@ -30,6 +31,8 @@ export interface CanvasLineStyle {
 
 export interface CanvasSelectionStylePatch {
   color?: string;
+  // null removes the interior fill from rectangles and ellipses.
+  fillColor?: string | null;
   width?: number;
   size?: number;
   align?: CanvasTextAlign;
@@ -43,6 +46,10 @@ export interface CanvasToolbarModel {
   viewerDrawing: boolean;
   viewerDrawingDisabled: boolean;
   color: string;
+  // Active fill color for new rectangles and ellipses; null means unfilled.
+  fillColor: string | null;
+  // Last chosen fill color, shown in the picker and restored when toggling fill on.
+  lastFillColor: string;
   strokeWidth: number;
   tool: CanvasTool;
   lineStyle: CanvasLineStyle;
@@ -58,6 +65,9 @@ export interface CanvasToolbarActions {
   setConfig(patch: JsonObject): void;
   // Opens the canvas settings dialog (artboard size, grid).
   openSettings(invoker: HTMLElement): void;
+  // Opens the export dialog (PNG / SVG download).
+  openExport(invoker: HTMLElement): void;
+  setFillColor(color: string | null): void;
   setLineStyle(style: CanvasLineStyle): void;
   // Applies to the text being edited, else the selection, else new text.
   setFontSize(size: number): void;
@@ -91,12 +101,16 @@ export function renderCanvasToolbar(toolbar: HTMLElement, model: CanvasToolbarMo
   const firstText = selection.find((item) => item.kind === 'text');
   const firstStroked = selection.find((item) => item.kind !== 'text');
   const firstLine = selection.find((item) => item.kind === 'shape' && item.shape === 'line');
+  const firstFillable = selection.find((item) => item.kind === 'shape' && item.shape !== 'line');
   const textContext = hasSelection ? !firstStroked : model.tool === 'text';
   const lineContext = hasSelection ? Boolean(firstLine) : model.tool === 'arrow';
   const outlineContext = hasSelection ? Boolean(firstStroked) && !firstLine : model.tool === 'rect' || model.tool === 'ellipse';
+  const fillContext = hasSelection ? Boolean(firstFillable) : model.tool === 'rect' || model.tool === 'ellipse';
   const selected = hasSelection;
 
   const color = selection[0]?.color ?? model.color;
+  const activeFill = firstFillable ? firstFillable.fillColor ?? null : model.fillColor;
+  const swatchFill = activeFill ?? model.lastFillColor;
   const lineStyle: CanvasLineStyle = firstStroked
     ? {
       startHead: firstLine?.kind === 'shape' ? firstLine.startHead ?? null : null,
@@ -117,6 +131,11 @@ export function renderCanvasToolbar(toolbar: HTMLElement, model: CanvasToolbarMo
     makeToolPicker(model.tool, actions.setTool),
     makeColorControl(color, (next) => (selected ? actions.styleSelected({ color: next }) : actions.setConfig({ strokeColor: next }))),
   );
+  if (fillContext) {
+    row.append(makeFillColorControl(activeFill, swatchFill, (next) => (
+      selected ? actions.styleSelected({ fillColor: next }) : actions.setFillColor(next)
+    )));
+  }
   if (textContext) {
     const size = firstText?.kind === 'text' ? firstText.size : model.textSize;
     handles.fontSize = makeCanvasFontSizeControl(size, actions.setFontSize);
@@ -133,6 +152,7 @@ export function renderCanvasToolbar(toolbar: HTMLElement, model: CanvasToolbarMo
       selected ? actions.styleSelected(next) : actions.setLineStyle({ ...lineStyle, ...next })
     )));
   }
+  const download = makeActionButton('Download image', downloadIcon(), () => actions.openExport(download));
   const settings = makeActionButton('Canvas settings', settingsIcon(), () => actions.openSettings(settings));
   settings.classList.add('hvy-canvas-settings-button');
   row.append(
@@ -142,6 +162,7 @@ export function renderCanvasToolbar(toolbar: HTMLElement, model: CanvasToolbarMo
       (viewerDrawing) => actions.setConfig({ viewerDrawing }),
       model.viewerDrawingDisabled ? 'PDF documents never allow drawing outside the editor.' : ''
     ),
+    download,
     settings,
   );
   return handles;
@@ -288,6 +309,42 @@ function makeColorControl(value: string, commit: (value: string) => void): HTMLL
   input.addEventListener('change', () => commit(input.value));
   wrapper.append(caption, input);
   return wrapper;
+}
+
+// Joined pill: a "No fill" toggle beside the fill color input. Picking a color
+// turns fill on; pressing "No fill" toggles between transparent and the last color.
+function makeFillColorControl(value: string | null, swatchColor: string, commit: (value: string | null) => void): HTMLDivElement {
+  const pill = document.createElement('div');
+  pill.className = 'hvy-canvas-fill-picker';
+  let current = value;
+  let last = /^#[0-9a-f]{6}$/i.test(swatchColor) ? swatchColor : '#2563eb';
+  const noneButton = makeActionButton('No fill', canvasNoFillIcon(), () => {
+    current = current === null ? last : null;
+    sync();
+    commit(current);
+  });
+  noneButton.classList.add('hvy-canvas-fill-none');
+  const input = document.createElement('input');
+  input.type = 'color';
+  input.className = 'hvy-canvas-fill-input';
+  input.setAttribute('aria-label', 'Fill color');
+  input.value = last;
+  const sync = () => {
+    const unfilled = current === null;
+    noneButton.classList.toggle('is-active', unfilled);
+    noneButton.setAttribute('aria-pressed', String(unfilled));
+    input.classList.toggle('is-unfilled', unfilled);
+    input.title = unfilled ? 'Pick fill color' : 'Fill color';
+  };
+  sync();
+  input.addEventListener('change', () => {
+    current = input.value;
+    last = input.value;
+    sync();
+    commit(current);
+  });
+  pill.append(noneButton, input);
+  return wrapControl('Fill', pill);
 }
 
 function makeToggleControl(label: string, checked: boolean, commit: (value: boolean) => void, lockedReason = ''): HTMLLabelElement {

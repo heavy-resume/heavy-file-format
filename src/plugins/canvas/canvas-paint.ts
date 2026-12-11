@@ -179,6 +179,10 @@ function drawShape(context: CanvasRenderingContext2D, shape: CanvasShapeItem): v
     if (shape.control) context.quadraticCurveTo(shape.control.x, shape.control.y, shape.to.x, shape.to.y);
     else context.lineTo(shape.to.x, shape.to.y);
   }
+  if (shape.shape !== 'line' && shape.fillColor) {
+    context.fillStyle = shape.fillColor;
+    context.fill();
+  }
   context.stroke();
   context.restore();
   for (const end of lineEndStrokes(shape)) drawBrush(context, { kind: 'brush', ...end, color: shape.color });

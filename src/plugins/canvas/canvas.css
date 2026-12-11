@@ -58,6 +58,10 @@
   letter-spacing: 0.02em;
 }
 
+.hvy-document .hvy-canvas-control[hidden] {
+  display: none;
+}
+
 .hvy-document .hvy-canvas-control input[type='number'] {
   width: 5.4rem;
   min-height: 2.1rem;
@@ -75,6 +79,48 @@
   border-radius: 0.5rem;
   padding: 0.18rem;
   background: var(--hvy-surface);
+}
+
+/* Shape fill control: "No fill" toggle joined with a color picker. */
+.hvy-document .hvy-canvas-fill-picker {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--hvy-border);
+  border-radius: 0.55rem;
+  background: var(--hvy-surface);
+  overflow: hidden;
+}
+
+.hvy-document .hvy-canvas-fill-picker .hvy-canvas-fill-none {
+  border: 0;
+  border-right: 1px solid var(--hvy-border);
+  border-radius: 0;
+  color: var(--hvy-text);
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.hvy-document .hvy-canvas-fill-picker .hvy-canvas-fill-none.is-active {
+  color: var(--hvy-accent-1);
+  background: color-mix(in srgb, var(--hvy-accent-1) 14%, var(--hvy-surface));
+}
+
+.hvy-document .hvy-canvas-fill-picker .hvy-canvas-fill-input {
+  width: 2.6rem;
+  height: 2.1rem;
+  border: 0;
+  border-radius: 0;
+  padding: 0.18rem;
+  background: var(--hvy-surface);
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.hvy-document .hvy-canvas-fill-picker .hvy-canvas-fill-input.is-unfilled {
+  opacity: 0.35;
+}
+
+.hvy-document .hvy-canvas-fill-picker .hvy-canvas-fill-input.is-unfilled:hover {
+  opacity: 0.75;
 }
 
 .hvy-document .hvy-canvas-toggle {
@@ -708,6 +754,31 @@
 .hvy-document .hvy-canvas-modal .hvy-canvas-color input[type='color'] {
   width: 3.2rem;
   height: 2.1rem;
+}
+
+.hvy-document .hvy-canvas-export-segmented {
+  justify-self: start;
+}
+
+.hvy-document .hvy-canvas-export-segmented .hvy-canvas-export-choice {
+  min-width: 3.6rem;
+  height: 2.1rem;
+  padding: 0 0.75rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.hvy-document .hvy-canvas-export-dimensions {
+  color: var(--hvy-text-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.hvy-document .hvy-canvas-export-download {
+  justify-self: start;
+  margin-top: 0.25rem;
+  padding: 0.48rem 0.95rem;
+  font-weight: 600;
 }
 
 /* Expanded view: a near full-frame panel that the canvas fills. */

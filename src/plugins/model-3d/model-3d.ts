@@ -1,6 +1,6 @@
 import './model-3d.css';
 
-import { downloadBlob } from '../../utils';
+import { downloadAttachmentFile } from '../../utils';
 import { cubeIcon, downloadIcon, refreshIcon } from '../../icons';
 import { createBuiltInPluginMetadata, MODEL_3D_PLUGIN_ID } from '../registry';
 import type { HvyPlugin, HvyPluginContext, HvyPluginFactory, HvyPluginInstance } from '../types';
@@ -190,9 +190,11 @@ function renderActions(
   download.addEventListener('click', () => {
     const bytes = ctx.attachments.get(getModel3dAttachmentId(config.modelFile))?.bytes;
     if (!bytes) return;
-    downloadBlob(
+    downloadAttachmentFile(
       config.modelFile,
-      new Blob([Uint8Array.from(bytes)], { type: config.mediaType || 'application/octet-stream' })
+      bytes,
+      config.mediaType || 'application/octet-stream',
+      download
     );
   });
   actions.appendChild(download);

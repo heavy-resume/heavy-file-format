@@ -18,9 +18,12 @@ visible and locked flags, an optional filter (invert and an rgba multiply),
 and ordered items. Item kinds:
 - brush: a freehand path (points, color, width, optional dash).
 - fill: a full-canvas color; erasing over it adds cutouts to that fill only.
+  Clicking inside a rectangle or ellipse on the active layer with the fill tool
+  sets that shape's fillColor instead of filling the whole canvas.
 - shape: rect, ellipse, or line, spanning from/to. A line may curve through a
   control point; startHead/endHead may each be "arrow" or "round" (omit for a
-  plain end). Shapes have a dash
+  plain end). Rectangles and ellipses may carry an optional "fillColor" for
+  their interior (omit for unfilled). Shapes have a dash
   style of solid, dashed, or dotted.
 - text: anchored on its "at" point, with a size, color, and font; optional
   "sizes" ranges give some characters their own font size. "align" (left,

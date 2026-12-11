@@ -250,3 +250,70 @@ test('a wobbly freehand arrow drag becomes a straight line, and an arched drag b
   expect(lines[0]!.control).toBeUndefined();
   expect((lines[1]!.control as { y: number }).y).toBeLessThan(100);
 });
+
+test('before, set fill color and draw a rectangle, toggle no fill and undo: interior fill is stored, painted, cleared, and restored', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  const toolbar = page.locator('.hvy-canvas-toolbar');
+
+  // Fill control is hidden for Arrow and visible for Rectangle.
+  await chooseTool(page, 'Arrow');
+  await expect(toolbar.getByLabel('Fill color')).toBeHidden();
+  await chooseTool(page, 'Rectangle');
+  const fillInput = toolbar.getByLabel('Fill color');
+  const noFillButton = toolbar.getByRole('button', { name: 'No fill', exact: true });
+  await expect(fillInput).toBeVisible();
+  await expect(noFillButton).toHaveAttribute('aria-pressed', 'true');
+
+  // Pick a fill color and draw a filled rectangle.
+  await fillInput.fill('#ff0000');
+  await expect(noFillButton).toHaveAttribute('aria-pressed', 'false');
+  await drag(page, [60, 40], [180, 140]);
+
+  expect((await readItems(page))[0]).toMatchObject({ kind: 'shape', shape: 'rect', fillColor: '#ff0000' });
+
+  const sampleCenter = async () => page.locator('[data-hvy-canvas-id]').evaluate((root: HTMLElement) => {
+    const canvas = root.hvyCanvas!.canvas;
+    const rect = canvas.getBoundingClientRect();
+    const client = root.hvyCanvas!.toClientPoint({ x: 120, y: 90 });
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const context = canvas.getContext('2d')!;
+    const { data } = context.getImageData(Math.round((client.x - rect.left) * dpr), Math.round((client.y - rect.top) * dpr), 1, 1);
+    return [data[0], data[1], data[2]];
+  });
+  expect(await sampleCenter()).toEqual([255, 0, 0]);
+
+  // Selected rectangle: clicking "No fill" removes the fill as an undo step.
+  await noFillButton.click();
+  expect((await readItems(page))[0]!.fillColor).toBeUndefined();
+  expect(await sampleCenter()).not.toEqual([255, 0, 0]);
+
+  // Clicking "No fill" again restores the last fill color.
+  await noFillButton.click();
+  expect((await readItems(page))[0]!.fillColor).toBe('#ff0000');
+  expect(await sampleCenter()).toEqual([255, 0, 0]);
+
+  // Undo reverts back to unfilled.
+  await page.locator('.hvy-canvas-surface').focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(async () => (await readItems(page))[0]?.fillColor, { timeout: 1_000 }).toBeUndefined();
+});
+
+test('before, click inside a hollow rectangle with the fill tool, then outside: fills only the shape first, then the canvas', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  await chooseTool(page, 'Rectangle');
+  await drag(page, [60, 40], [180, 140]);
+
+  await chooseTool(page, 'Fill canvas');
+  await page.locator('.hvy-canvas-toolbar .hvy-canvas-color input[type="color"]').fill('#00aa55');
+  await clickCanvas(page, [120, 90]);
+
+  expect(await readItems(page)).toEqual([
+    expect.objectContaining({ kind: 'shape', shape: 'rect', color: '#123456', fillColor: '#00aa55' }),
+  ]);
+
+  // Clicking outside the rectangle fills the whole canvas.
+  await clickCanvas(page, [320, 90]);
+  expect((await readItems(page)).map((item) => item.kind)).toEqual(['shape', 'fill']);
+});

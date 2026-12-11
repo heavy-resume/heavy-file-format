@@ -2324,6 +2324,16 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
             />
             <span class="input-unit">rem</span>
           </span>
+        </label>
+        <label class="checkbox-label container-no-save-toggle" title="Contents are runtime-only (e.g. written by a script) and saved as an empty container.">
+          <input
+            type="checkbox"
+            data-section-key="${deps.escapeAttr(sectionKey)}"
+            data-block-id="${deps.escapeAttr(block.id)}"
+            data-field="block-container-no-save"
+            ${block.schema.noSave ? 'checked' : ''}
+          />
+          <span>Don't save contents</span>
         </label>`
         : ''
       }

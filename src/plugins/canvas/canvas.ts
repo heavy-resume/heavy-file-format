@@ -34,6 +34,7 @@ import {
   withCanvasTextAlign,
 } from './canvas-drawing-format';
 import { eraseCanvasDrawing } from './canvas-erase';
+import { openCanvasExportModal } from './canvas-export';
 import { createCanvasHistoryData, restoreCanvasHistory } from './canvas-history';
 import { renderCanvasLayersPanel } from './canvas-layers-panel';
 import { measureCanvasTextWidth, paintArtboardBackground, paintCanvasDrawing, paintCanvasLayerItems, paintCanvasOverlay, renderCanvasDrawingPngBytes, type CanvasHandleMode } from './canvas-paint';
@@ -121,6 +122,8 @@ function readCanvasDrawingAttachment(attachments: HvyPluginAttachmentsApi, drawi
 // re-render builds the new instance before the old one unmounts.
 interface CanvasUiState {
   tool: CanvasTool;
+  fillColor: string | null;
+  lastFillColor: string;
   lineStyle: CanvasLineStyle;
   textSize: number;
   textAlign: CanvasTextAlign;
@@ -195,6 +198,8 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
   let activeLayerId = savedUiState && findCanvasLayer(drawing, savedUiState.activeLayerId) ? savedUiState.activeLayerId : drawing.layers[drawing.layers.length - 1]!.id;
   // The editor starts on the hand tool, so a stray click or drag pans instead of drawing.
   let activeTool: CanvasTool = savedUiState?.tool ?? 'hand';
+  let fillColor: string | null = savedUiState?.fillColor ?? null;
+  let lastFillColor: string = savedUiState?.lastFillColor ?? '#2563eb';
   let lineStyle: CanvasLineStyle = savedUiState?.lineStyle ?? { startHead: null, endHead: 'arrow', dash: 'solid' };
   let textSize = savedUiState?.textSize ?? 24;
   // The last alignment picked, used for new text.
@@ -232,6 +237,7 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
   const layerIdOfItem = (itemId: string) => drawing.layers.find((layer) => layer.items.some((item) => item.kind !== 'fill' && item.id === itemId))?.id ?? activeLayer().id;
   const toStoredColor = (color: string, layerId: string) => (layerInverts(layerId) ? invertCssColor(color) : color);
   const drawColor = () => toStoredColor(currentColor(), activeLayer().id);
+  const drawFillColor = () => (fillColor ? toStoredColor(fillColor, activeLayer().id) : null);
   const unitsPerPixel = () => 1 / view.zoom;
   // Selected items in drawing order, limited to the selected layers.
   const selectedItems = (): CanvasSelectableItem[] => {
@@ -427,8 +433,10 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
   const styleSelected = (patch: CanvasSelectionStylePatch) => {
     const selection = selectedItems();
     if (selection.length === 0) return;
+    if (patch.fillColor) lastFillColor = patch.fillColor;
     const restyled = new Map(selection.map((item): [string, CanvasItem] => {
-      const storedColor = patch.color ? toStoredColor(patch.color, layerIdOfItem(item.id)) : undefined;
+      const layerId = layerIdOfItem(item.id);
+      const storedColor = patch.color ? toStoredColor(patch.color, layerId) : undefined;
       if (item.kind === 'text') {
         // A size set on the whole item replaces any per-character sizes.
         const { sizes, ...rest } = item;
@@ -436,6 +444,10 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
         return [item.id, patch.align ? realignText(restyledText, patch.align, measureCanvasTextWidth(restyledText)) : restyledText];
       }
       const next = { ...item, ...(storedColor ? { color: storedColor } : {}), ...(patch.width ? { width: patch.width } : {}), ...(patch.dash ? { dash: patch.dash } : {}) };
+      if (next.kind === 'shape' && next.shape !== 'line') {
+        if (patch.fillColor === null) delete next.fillColor;
+        else if (patch.fillColor) next.fillColor = toStoredColor(patch.fillColor, layerId);
+      }
       if (next.kind === 'shape' && next.shape === 'line') {
         // null removes the end marker.
         for (const end of ['startHead', 'endHead'] as const) {
@@ -589,6 +601,8 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     if (canvasUiStateOwners.get(ctx.hostRoot)?.get(uiStateKey) !== uiStateOwner) return;
     canvasUiStateStore(ctx.hostRoot).set(uiStateKey, {
       tool: activeTool,
+      fillColor,
+      lastFillColor,
       lineStyle,
       textSize,
       textAlign,
@@ -699,13 +713,20 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
       viewerDrawing,
       viewerDrawingDisabled,
       color: currentColor(),
+      fillColor,
+      lastFillColor,
       strokeWidth,
       tool: activeTool,
       lineStyle,
       textSize,
       textAlign,
       // Selected items in their on-screen colors, matching the picker.
-      selection: selectedItems().map((item) => ({ ...item, color: toStoredColor(item.color, layerIdOfItem(item.id)) })),
+      selection: selectedItems().map((item) => {
+        const layerId = layerIdOfItem(item.id);
+        return item.kind === 'shape' && item.fillColor
+          ? { ...item, color: toStoredColor(item.color, layerId), fillColor: toStoredColor(item.fillColor, layerId) }
+          : { ...item, color: toStoredColor(item.color, layerId) };
+      }),
     }, {
       setTool: (tool) => {
         textEditor.close();
@@ -725,6 +746,21 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
             canvasModalNumberField('Grid size', gridSize, 0, 400, (next) => ctx.setConfig({ gridSize: next }), 'Grid spacing in pixels; 0 hides the grid. Editor only.'),
           ],
         });
+      },
+      openExport: (invoker) => {
+        const { width, height } = config();
+        openCanvasExportModal({
+          invoker,
+          drawingName: drawingName(),
+          drawing: cloneDrawing(drawing),
+          width,
+          height,
+        });
+      },
+      setFillColor: (next) => {
+        fillColor = next;
+        if (next) lastFillColor = next;
+        rebuildControls();
       },
       setLineStyle: (style) => {
         lineStyle = style;
@@ -863,6 +899,7 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     },
     unitsPerPixel,
     color: drawColor,
+    fillColor: drawFillColor,
     strokeWidth: () => config().strokeWidth,
     lineStyle: () => lineStyle,
     textSize: () => textSize,

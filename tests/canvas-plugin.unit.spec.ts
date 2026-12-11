@@ -11,7 +11,7 @@ import {
 import { eraseCanvasDrawing } from '../src/plugins/canvas/canvas-erase';
 import { applyCanvasHistoryData, createCanvasHistoryData } from '../src/plugins/canvas/canvas-history';
 import { addCanvasLineSample, fitCanvasLine, MAX_LINE_SAMPLES } from '../src/plugins/canvas/canvas-line-fit';
-import { constrainShapeEnd, lineMidpoint, realignText, resizeShape, snapToShapeOutline, textAnchorInBox } from '../src/plugins/canvas/canvas-shapes';
+import { constrainShapeEnd, containingBox, lineMidpoint, realignText, resizeShape, snapToShapeOutline, textAnchorInBox } from '../src/plugins/canvas/canvas-shapes';
 import { configurePluginBlock } from '../src/plugins/plugin-block';
 import { deserializeDocument } from '../src/serialization';
 
@@ -58,7 +58,7 @@ describe('canvas drawing format', () => {
           visible: false,
           locked: false,
           items: [
-            { kind: 'shape', id: 'shape-box', shape: 'rect', from: { x: 10, y: 10 }, to: { x: 60, y: 40 }, color: '#111111', width: 2 },
+            { kind: 'shape', id: 'shape-box', shape: 'rect', from: { x: 10, y: 10 }, to: { x: 60, y: 40 }, color: '#111111', fillColor: '#dbeafe', width: 2 },
             { kind: 'shape', id: 'shape-arrow', shape: 'line', from: { x: 60, y: 25 }, to: { x: 120, y: 25 }, control: { x: 90, y: 5 }, color: '#111111', width: 2, dash: 'dotted', startHead: 'round', endHead: 'arrow' },
             { kind: 'text', id: 'text-label', text: 'Placeholder\nlabel', at: { x: 35, y: 25 }, size: 18, color: '#222222', font: 'sans-serif' },
           ],
@@ -77,8 +77,8 @@ describe('canvas drawing format', () => {
         items: [
           { kind: 'brush', color: '#abcdef', width: 2, points: [{ x: 1, y: 2 }], cutouts: [{ width: 4, points: [{ x: 0, y: 0 }] }] },
           { kind: 'brush', color: '#000000', width: 2, points: [{ x: 'bad', y: 2 }] },
-          { kind: 'shape', id: 'shape-box', shape: 'rect', from: { x: 0, y: 0 }, to: { x: 5, y: 5 }, endHead: 'arrow', control: { x: 1, y: 1 } },
-          { kind: 'shape', id: 'shape-line', shape: 'line', from: { x: 0, y: 0 }, to: { x: 5, y: 0 }, startHead: true, endHead: 'triangle' },
+          { kind: 'shape', id: 'shape-box', shape: 'rect', from: { x: 0, y: 0 }, to: { x: 5, y: 5 }, fillColor: '   ', endHead: 'arrow', control: { x: 1, y: 1 } },
+          { kind: 'shape', id: 'shape-line', shape: 'line', from: { x: 0, y: 0 }, to: { x: 5, y: 0 }, fillColor: '#ff0000', startHead: true, endHead: 'triangle' },
           { kind: 'text', id: 'text-empty', text: '   ', at: { x: 0, y: 0 } },
           { kind: 'sticker', id: 'unknown' },
         ],
@@ -326,6 +326,13 @@ describe('canvas shape geometry', () => {
     const curved = resizeShape(line, 'control', { x: 50, y: 30 }, false);
 
     expect(lineMidpoint(curved)).toEqual({ x: 50, y: 30 });
+  });
+
+  test('containingBox matches the true interior of an ellipse and ignores its bounding corners', () => {
+    const ellipse = { kind: 'shape' as const, id: 'shape-oval', shape: 'ellipse' as const, from: { x: 0, y: 0 }, to: { x: 100, y: 100 }, color: '#111111', width: 2 };
+
+    expect(containingBox([ellipse], { x: 50, y: 50 })?.id).toBe('shape-oval');
+    expect(containingBox([ellipse], { x: 5, y: 5 })).toBeNull();
   });
 });
 

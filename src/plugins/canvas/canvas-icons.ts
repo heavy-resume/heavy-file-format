@@ -32,6 +32,10 @@ export function canvasFillIcon(): string {
   return icon('<path d="m7 3 10 10-6.5 6.5a2.2 2.2 0 0 1-3 0l-4-4a2.2 2.2 0 0 1 0-3L13 3M5 11h12M19 17.5s-2 2.2-2 3.3a2 2 0 0 0 4 0c0-1.1-2-3.3-2-3.3Z"/>');
 }
 
+export function canvasNoFillIcon(): string {
+  return icon('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M5 19 19 5"/>');
+}
+
 export function canvasRectIcon(): string {
   return icon('<rect x="4" y="6" width="16" height="12" rx="1.5"/>');
 }

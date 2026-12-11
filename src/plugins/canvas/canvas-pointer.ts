@@ -67,6 +67,7 @@ export interface CanvasPointerHost {
   pointFromEvent(event: MouseEvent): CanvasPoint;
   unitsPerPixel(): number;
   color(): string;
+  fillColor(): string | null;
   strokeWidth(): number;
   lineStyle(): CanvasLineStyle;
   textSize(): number;
@@ -217,6 +218,7 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
 
   const draftShape = (shape: CanvasShapeType, from: CanvasPoint, to: CanvasPoint, id: string): CanvasShapeItem => {
     const style = host.lineStyle();
+    const fillColor = shape !== 'line' ? host.fillColor() : null;
     return {
       kind: 'shape',
       id,
@@ -224,6 +226,7 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
       from,
       to,
       color: host.color(),
+      ...(fillColor ? { fillColor } : {}),
       width: host.strokeWidth(),
       ...(style.dash !== 'solid' ? { dash: style.dash } : {}),
       ...(shape === 'line' && style.startHead ? { startHead: style.startHead } : {}),
@@ -291,9 +294,17 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
     }
     const point = host.pointFromEvent(event);
     if (tool === 'fill') {
-      const before = cloneDrawing(host.getDrawing());
-      host.showDrawing(appendItem(host.getDrawing(), { kind: 'fill', color: host.color() }));
-      host.commit('Fill canvas', before);
+      const drawing = host.getDrawing();
+      const layer = findCanvasLayer(drawing, host.activeLayerId());
+      const target = layer ? containingBox(layer.items, point) : null;
+      const before = cloneDrawing(drawing);
+      if (target) {
+        host.showDrawing(replaceItems(drawing, new Map([[target.id, { ...target, fillColor: host.color() }]])));
+        host.commit('Fill shape', before);
+      } else {
+        host.showDrawing(appendItem(drawing, { kind: 'fill', color: host.color() }));
+        host.commit('Fill canvas', before);
+      }
       return;
     }
     if (tool === 'brush') {

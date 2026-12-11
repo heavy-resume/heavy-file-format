@@ -359,3 +359,63 @@ test('canvas settings sit at the right end of the toolbar, and expand sits after
   await expect(page.locator('.hvy-canvas-toolbar').getByRole('button', { name: 'Expand canvas' })).toHaveCount(0);
 });
 
+test('download image dialog exports PNG of the drawing with live pixel dimensions', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  await page.locator('[data-hvy-canvas-id]').evaluate((root: HTMLElement) => {
+    root.hvyCanvas!.addItem({
+      kind: 'shape',
+      id: 'export-box',
+      shape: 'rect',
+      from: { x: 40, y: 30 },
+      to: { x: 140, y: 90 },
+      color: '#111111',
+      fillColor: '#ff0000',
+      width: 4,
+    });
+  });
+
+  await page.locator('.hvy-canvas-toolbar').getByRole('button', { name: 'Download image' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Download image' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.hvy-canvas-export-dimensions')).toHaveText('800 × 400 px');
+  await dialog.getByRole('button', { name: '3x', exact: true }).click();
+  await expect(dialog.locator('.hvy-canvas-export-dimensions')).toHaveText('1200 × 600 px');
+  const [pngDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    dialog.getByRole('button', { name: 'Download PNG' }).click(),
+  ]);
+  expect(pngDownload.suggestedFilename()).toBe('sketch.png');
+  await expect(dialog).toBeHidden();
+});
+
+test('download image dispatches cancelable hvy:download-attachment with Uint8Array bytes for desktop hosts', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  await page.evaluate(() => {
+    const captured: Array<{ filename: string; mediaType: string; isUint8Array: boolean; byteLength: number }> = [];
+    (window as typeof window & { capturedDownloads?: typeof captured }).capturedDownloads = captured;
+    document.querySelector('#canvas-test-host')!.addEventListener('hvy:download-attachment', (event) => {
+      event.preventDefault();
+      const detail = (event as CustomEvent<{ filename: string; mediaType: string; bytes: unknown }>).detail;
+      captured.push({
+        filename: detail.filename,
+        mediaType: detail.mediaType,
+        isUint8Array: detail.bytes instanceof Uint8Array,
+        byteLength: detail.bytes instanceof Uint8Array ? detail.bytes.byteLength : 0,
+      });
+    });
+  });
+
+  await page.locator('.hvy-canvas-toolbar').getByRole('button', { name: 'Download image' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Download image' });
+  await dialog.getByRole('button', { name: 'Download PNG' }).click();
+  await expect(dialog).toBeHidden();
+
+  const captured = await page.evaluate(() => (window as typeof window & { capturedDownloads?: unknown[] }).capturedDownloads);
+  expect(captured).toEqual([
+    { filename: 'sketch.png', mediaType: 'image/png', isUint8Array: true, byteLength: expect.any(Number) },
+  ]);
+  expect((captured as Array<{ byteLength: number }>)[0]!.byteLength).toBeGreaterThan(0);
+});
+

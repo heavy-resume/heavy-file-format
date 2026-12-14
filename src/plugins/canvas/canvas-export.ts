@@ -1,5 +1,7 @@
 import { downloadAttachmentFile } from '../../utils';
+import type { HvyPluginAttachmentsApi } from '../types';
 import type { CanvasDrawing } from './canvas-drawing-format';
+import { loadCanvasImagesForExport } from './canvas-images';
 import { openCanvasModal } from './canvas-modal';
 import { renderCanvasDrawingPngBytes } from './canvas-paint';
 
@@ -7,13 +9,16 @@ export interface CanvasExportModalOptions {
   invoker: HTMLElement;
   drawingName: string;
   drawing: CanvasDrawing;
+  attachments: HvyPluginAttachmentsApi;
   width: number;
   height: number;
+  onSaveImageAttachment?(filename: string, bytes: Uint8Array): void;
 }
 
-function exportBaseFilename(drawingName: string): string {
-  const cleaned = drawingName.trim().replace(/[^a-z0-9._-]+/gi, '-').replace(/^-+|-+$/g, '');
-  return cleaned || 'canvas';
+export function normalizeCanvasExportFilename(input: string, fallback: string): string {
+  const cleaned = input.trim().replace(/\.png$/i, '').replace(/[^a-z0-9._-]+/gi, '-').replace(/^-+|-+$/g, '');
+  const base = cleaned || fallback.trim().replace(/[^a-z0-9._-]+/gi, '-').replace(/^-+|-+$/g, '') || 'canvas';
+  return `${base}.png`;
 }
 
 function makeSegmentedOptionRow<T extends string | number>(
@@ -56,15 +61,38 @@ function makeSegmentedOptionRow<T extends string | number>(
 
 export function openCanvasExportModal(options: CanvasExportModalOptions): void {
   let scale = 2;
-  let downloading = false;
+  let busy = false;
+
+  const filenameWrapper = document.createElement('label');
+  filenameWrapper.className = 'hvy-canvas-control hvy-canvas-modal-field';
+  const filenameCaption = document.createElement('span');
+  filenameCaption.textContent = 'Filename';
+  const filenameInput = document.createElement('input');
+  filenameInput.type = 'text';
+  filenameInput.className = 'hvy-canvas-export-filename';
+  filenameInput.value = normalizeCanvasExportFilename(options.drawingName, 'canvas');
+  filenameWrapper.append(filenameCaption, filenameInput);
 
   const dimensions = document.createElement('div');
   dimensions.className = 'hvy-canvas-export-dimensions';
+
+  const actions = document.createElement('div');
+  actions.className = 'hvy-canvas-modal-actions';
 
   const downloadButton = document.createElement('button');
   downloadButton.type = 'button';
   downloadButton.className = 'secondary hvy-canvas-export-download';
   downloadButton.textContent = 'Download PNG';
+  actions.appendChild(downloadButton);
+
+  let saveButton: HTMLButtonElement | null = null;
+  if (options.onSaveImageAttachment) {
+    saveButton = document.createElement('button');
+    saveButton.type = 'button';
+    saveButton.className = 'ghost hvy-canvas-export-save';
+    saveButton.textContent = 'Save as image attachment';
+    actions.appendChild(saveButton);
+  }
 
   const syncDimensions = () => {
     dimensions.textContent = `${Math.round(options.width * scale)} × ${Math.round(options.height * scale)} px`;
@@ -84,22 +112,33 @@ export function openCanvasExportModal(options: CanvasExportModalOptions): void {
   const modal = openCanvasModal({
     title: 'Download image',
     invoker: options.invoker,
-    body: [scaleRow, dimensions, downloadButton],
+    body: [filenameWrapper, scaleRow, dimensions, actions],
   });
 
-  downloadButton.addEventListener('click', async () => {
-    if (downloading) return;
-    downloading = true;
+  const runExport = async (mode: 'download' | 'attachment') => {
+    if (busy) return;
+    busy = true;
     downloadButton.disabled = true;
+    if (saveButton) saveButton.disabled = true;
+    const loaded = await loadCanvasImagesForExport(options.drawing, options.attachments);
     try {
-      const base = exportBaseFilename(options.drawingName);
-      const target = downloadButton.isConnected ? downloadButton : options.invoker;
-      const bytes = await renderCanvasDrawingPngBytes(options.drawing, options.width, options.height, scale);
-      downloadAttachmentFile(`${base}.png`, bytes, 'image/png', target);
+      const filename = normalizeCanvasExportFilename(filenameInput.value, options.drawingName);
+      const bytes = await renderCanvasDrawingPngBytes(options.drawing, options.width, options.height, scale, loaded.resolve);
+      if (mode === 'attachment') {
+        options.onSaveImageAttachment?.(filename, bytes);
+      } else {
+        const target = downloadButton.isConnected ? downloadButton : options.invoker;
+        downloadAttachmentFile(filename, bytes, 'image/png', target);
+      }
       modal.dismiss();
     } finally {
-      downloading = false;
+      loaded.dispose();
+      busy = false;
       downloadButton.disabled = false;
+      if (saveButton) saveButton.disabled = false;
     }
-  });
+  };
+
+  downloadButton.addEventListener('click', () => { void runExport('download'); });
+  saveButton?.addEventListener('click', () => { void runExport('attachment'); });
 }

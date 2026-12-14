@@ -20,6 +20,11 @@ export interface CanvasTextEditorSession {
   scale: number;
   // Degrees clockwise, matching the text item.
   rotation: number;
+  // When true (new text), changing alignment pivots around the original click anchor
+  // instead of sliding the anchor to keep the draft text box in place.
+  keepAnchorOnAlign?: boolean;
+  // Optional wrapping width in logical canvas units.
+  boxWidth?: number;
   color: string;
   font: string;
   // Reports the size at the caret or selection start, for the toolbar.
@@ -206,6 +211,10 @@ export function createCanvasTextEditor(frame: HTMLElement): CanvasTextEditor {
       editor.style.lineHeight = String(CANVAS_TEXT_LINE_HEIGHT);
       editor.style.fontFamily = next.font;
       editor.style.color = next.color;
+      if (next.boxWidth) {
+        editor.classList.add('is-wrapped');
+        editor.style.width = `${next.boxWidth * next.scale}px`;
+      }
       render(next.runs);
       editor.addEventListener('keydown', (event) => {
         if (event.key === 'Escape' || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
@@ -251,9 +260,11 @@ export function createCanvasTextEditor(frame: HTMLElement): CanvasTextEditor {
     },
     applyAlign(align) {
       if (!editor || !session || align === session.align) return;
-      const slide = (canvasTextAnchorFraction(align) - canvasTextAnchorFraction(session.align)) * contentInsets().width;
-      const radians = (session.rotation * Math.PI) / 180;
-      session.anchor = { x: session.anchor.x + slide * Math.cos(radians), y: session.anchor.y + slide * Math.sin(radians) };
+      if (!session.keepAnchorOnAlign) {
+        const slide = (canvasTextAnchorFraction(align) - canvasTextAnchorFraction(session.align)) * contentInsets().width;
+        const radians = (session.rotation * Math.PI) / 180;
+        session.anchor = { x: session.anchor.x + slide * Math.cos(radians), y: session.anchor.y + slide * Math.sin(radians) };
+      }
       session.align = align;
       place();
       editor.focus({ preventScroll: true });

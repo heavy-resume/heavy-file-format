@@ -646,7 +646,7 @@ const placeComponent: ActionHandler = ({ app, actionButton, sectionKey, blockId 
     }
     recordPlacementHistory();
     installEditorClipboardComponentDefinitions(state.document);
-    installEditorClipboardAttachments(state.document);
+    installEditorClipboardAttachments(state.document, prepared.block);
     if (prepared.removedCount > 0) {
       showTransientNotice('Some components were altered for PHVY compatibility.');
     }

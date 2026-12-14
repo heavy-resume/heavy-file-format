@@ -29,7 +29,10 @@ and ordered items. Item kinds:
   "sizes" ranges give some characters their own font size. "align" (left,
   center, or right; center when absent) lines each line up on "at", which is
   the block's left edge, center, or right edge.
-Text, rect, and ellipse items may carry "rotation": degrees clockwise around
+- image: a raster image spanning from/to, backed by a canvas-scoped tail
+  attachment (attachmentId) so images can be placed on any layer, locked,
+  resized, rotated, and drawn over.
+Text, image, rect, and ellipse items may carry "rotation": degrees clockwise around
 their center (text's "at", or the box center). Brush strokes and lines have no
 rotation field; rotating them rotates their points.
 
@@ -43,7 +46,8 @@ curve, so the stored line has just from/to and an optional control point.
 In the editor, a newly drawn shape or text stays selected for adjustment. The
 Select tool picks existing brush strokes, shapes, and text (click, Shift-click,
 or drag a selection box) on every selected layer; the selection can be moved,
-scaled by its box handles, restyled, nudged with arrow keys, or deleted. A
+scaled by its box handles, restyled, nudged with arrow keys, copied and pasted
+onto the active layer (Cmd/Ctrl+C, Cmd/Ctrl+V), or deleted. A
 single line or arrow shows end and curve handles instead of a box. Double-clicking
 the selection switches its handles between resizing and rotating (Shift snaps
 to 15 degrees); double-clicking inside text edits it instead, while its outline

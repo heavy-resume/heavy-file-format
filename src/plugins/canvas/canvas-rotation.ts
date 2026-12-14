@@ -1,15 +1,15 @@
-import type { CanvasItem, CanvasPoint, CanvasShapeItem, CanvasTextItem } from './canvas-drawing-format';
+import type { CanvasImageItem, CanvasItem, CanvasPoint, CanvasShapeItem, CanvasTextItem } from './canvas-drawing-format';
 
-// Rotation geometry. Text, rectangles, and ellipses store a `rotation` in
+// Rotation geometry. Text, images, rectangles, and ellipses store a `rotation` in
 // degrees, clockwise, around their center; brush strokes and lines are point
 // lists, so rotating them moves their points instead. Coordinates are logical
 // canvas units.
 
 // Items that keep a stored rotation.
-export type CanvasRotatableItem = CanvasTextItem | (CanvasShapeItem & { shape: 'rect' | 'ellipse' });
+export type CanvasRotatableItem = CanvasTextItem | CanvasImageItem | (CanvasShapeItem & { shape: 'rect' | 'ellipse' });
 
 export function isRotatableItem(item: CanvasItem): item is CanvasRotatableItem {
-  return item.kind === 'text' || (item.kind === 'shape' && item.shape !== 'line');
+  return item.kind === 'text' || item.kind === 'image' || (item.kind === 'shape' && item.shape !== 'line');
 }
 
 // Wraps degrees into (-180, 180], rounded to hundredths so stored values stay tidy.

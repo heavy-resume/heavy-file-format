@@ -172,8 +172,8 @@ test('text alignment: new text uses the last alignment picked, including one pic
 
   const items = await readItems(page);
   expect(items.map((item) => [item.text, item.align])).toEqual([['Placeholder', 'left'], ['Second', 'left'], ['Fake words', 'right'], ['Last', 'right']]);
-  // Realigning mid-edit moved the anchor to the right end, so the text did not jump.
-  expect((items[2]!.at as { x: number }).x).toBeGreaterThan(100);
+  // Realigning new text mid-edit keeps the anchor at the original click point (x = 60).
+  expect((items[2]!.at as { x: number }).x).toBeCloseTo(60, 0);
 
   await chooseTool(page, 'Select');
   await clickCanvas(page, [80, 40]);
@@ -341,4 +341,102 @@ test('stepping the font size field applies on every step', async ({ page }) => {
 
   expect((await readItems(page))[0]).toMatchObject({ size: 27 });
   await expect(fontSize).toBeFocused();
+});
+
+test('before, copy and paste a selected shape, drag it, then undo: the copy is offset, selected, draggable, and undoable', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  await chooseTool(page, 'Rectangle');
+  await drag(page, [40, 40], [120, 100]);
+
+  await page.keyboard.press('ControlOrMeta+c');
+  await page.keyboard.press('ControlOrMeta+v');
+
+  const afterPaste = await readItems(page);
+  expect(afterPaste).toHaveLength(2);
+  expect(afterPaste[1]!.id).not.toBe(afterPaste[0]!.id);
+  expect(afterPaste[1]).toMatchObject({
+    kind: 'shape',
+    shape: 'rect',
+    from: { x: expect.closeTo(56, 0), y: expect.closeTo(56, 0) },
+    to: { x: expect.closeTo(136, 0), y: expect.closeTo(116, 0) },
+  });
+
+  // The pasted copy is already selected, so dragging inside it moves only the copy.
+  await drag(page, [96, 86], [216, 86]);
+  const afterDrag = await readItems(page);
+  expect(afterDrag[0]).toMatchObject({ from: { x: expect.closeTo(40, 0), y: expect.closeTo(40, 0) } });
+  expect(afterDrag[1]).toMatchObject({ from: { x: expect.closeTo(176, 0), y: expect.closeTo(56, 0) } });
+
+  // Undo reverts the drag, then the paste.
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(async () => (await readItems(page)).length, { timeout: 1_000 }).toBe(1);
+});
+
+test('copying a multi-layer selection pastes all items onto the active layer with cascading offset', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  const layers = page.locator('.hvy-canvas-layers');
+
+  // Draw a rectangle on Layer 1, then add Layer 2 and draw an ellipse there.
+  await chooseTool(page, 'Rectangle');
+  await drag(page, [30, 30], [90, 80]);
+  await layers.getByRole('button', { name: 'Add layer' }).click();
+  await chooseTool(page, 'Ellipse');
+  await drag(page, [120, 30], [180, 80]);
+
+  // Select both layers (Layer 2 stays active), marquee-select both shapes, and copy/paste.
+  await layers.getByRole('button', { name: 'Layer 1', exact: true }).click({ modifiers: ['Shift'] });
+  await chooseTool(page, 'Select');
+  await drag(page, [10, 10], [210, 110]);
+  await page.keyboard.press('ControlOrMeta+c');
+  await page.keyboard.press('ControlOrMeta+v');
+
+  const afterFirstPaste = await readLayers(page);
+  expect(afterFirstPaste[0]!.items).toHaveLength(1);
+  expect(afterFirstPaste[1]!.items).toHaveLength(3);
+  expect(afterFirstPaste[1]!.items.map((item) => item.shape)).toEqual(['ellipse', 'rect', 'ellipse']);
+  expect(afterFirstPaste[1]!.items[1]).toMatchObject({ from: { x: expect.closeTo(46, 0), y: expect.closeTo(46, 0) } });
+  expect(afterFirstPaste[1]!.items[2]).toMatchObject({ from: { x: expect.closeTo(136, 0), y: expect.closeTo(46, 0) } });
+
+  // Pasting again cascades the offset further on the active layer.
+  await page.keyboard.press('ControlOrMeta+v');
+  const afterSecondPaste = await readLayers(page);
+  expect(afterSecondPaste[1]!.items).toHaveLength(5);
+  expect(afterSecondPaste[1]!.items[3]).toMatchObject({ from: { x: expect.closeTo(62, 0), y: expect.closeTo(62, 0) } });
+});
+
+test('clicking the Arrow tool while typing in the text editor commits the text and switches to Arrow', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  await chooseTool(page, 'Text');
+  await clickCanvas(page, [120, 80]);
+  await page.keyboard.type('Label');
+
+  await chooseTool(page, 'Arrow');
+  const toolbar = page.locator('.hvy-canvas-toolbar');
+  await expect(toolbar.getByRole('button', { name: 'Arrow', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(toolbar.getByRole('button', { name: 'Text', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  expect((await readItems(page)).map((item) => item.kind)).toEqual(['text']);
+});
+
+test('dragging the right edge handle of a text item narrows its wrapping width without scaling font size', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  await chooseTool(page, 'Text');
+  await alignText(page, 'left');
+  await typeText(page, [60, 80], 'Alpha beta gamma delta');
+
+  await chooseTool(page, 'Select');
+  await clickCanvas(page, [100, 80]);
+  const [before] = await readItems(page);
+  const initialSize = before!.size as number;
+  // Estimate right edge (~22 chars * 24 * 0.56 ≈ 296 -> x ≈ 356); compute exact handle x via textBounds formula.
+  const rightHandleX = 60 + 'Alpha beta gamma delta'.length * initialSize * 0.56;
+  await drag(page, [rightHandleX, 80], [180, 80]);
+
+  const [after] = await readItems(page);
+  expect(after!.size).toBe(initialSize);
+  expect(after!.width as number).toBeCloseTo(120, 0);
 });

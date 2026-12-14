@@ -96,7 +96,21 @@ function fitQuadraticControl(start: CanvasPoint, end: CanvasPoint, samples: Canv
     sumY += b * (sample.y - u * u * start.y - t * t * end.y);
     sumWeight += b * b;
   }
-  return sumWeight > 1e-9 ? { x: sumX / sumWeight, y: sumY / sumWeight } : null;
+  return sumWeight > 1e-9 ? clampControlAlongChord(start, end, { x: sumX / sumWeight, y: sumY / sumWeight }) : null;
+}
+
+// Keeps the fitted control point between start and end along the chord so a
+// slight backtrack never produces a hairpin hook that inverts an arrowhead.
+function clampControlAlongChord(start: CanvasPoint, end: CanvasPoint, control: CanvasPoint): CanvasPoint {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-9) return control;
+  const along = ((control.x - start.x) * dx + (control.y - start.y) * dy) / lenSq;
+  const clamped = Math.min(0.95, Math.max(0.05, along));
+  if (clamped === along) return control;
+  const shift = clamped - along;
+  return { x: control.x + dx * shift, y: control.y + dy * shift };
 }
 
 // Each sample's position along the path start → samples → end, from 0 to 1.

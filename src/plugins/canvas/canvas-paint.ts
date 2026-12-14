@@ -1,12 +1,14 @@
-import type { CanvasBrushItem, CanvasDash, CanvasDrawing, CanvasFillItem, CanvasItem, CanvasLayerFilter, CanvasPoint, CanvasShapeItem, CanvasTextItem } from './canvas-drawing-format';
+import type { CanvasBrushItem, CanvasDash, CanvasDrawing, CanvasFillItem, CanvasImageItem, CanvasItem, CanvasLayerFilter, CanvasPoint, CanvasShapeItem, CanvasTextItem } from './canvas-drawing-format';
 import { canvasTextAlign, canvasTextAnchorFraction } from './canvas-drawing-format';
 import { itemRotation, rotationCenter, type CanvasRotatableItem } from './canvas-rotation';
 import { frameCenter, frameHandles, frameRotateHandles, itemBounds, type CanvasBounds, type CanvasSelectionFrame } from './canvas-selection';
 import { CANVAS_TEXT_LINE_HEIGHT, lineEndStrokes, linePath, shapeBounds, shapeHandles, textBounds } from './canvas-shapes';
-import { runsToLines, textItemRuns } from './canvas-text-runs';
+import { runsToLines, textItemRuns, wrapTextRunLine } from './canvas-text-runs';
 
 // Painting shared by the live surface and static image export. Callers set
 // the context transform so drawing happens in logical canvas units.
+
+export type CanvasImageResolver = (attachmentId: string) => CanvasImageSource | null;
 
 export type CanvasHandleMode = 'resize' | 'rotate';
 
@@ -41,12 +43,13 @@ export function paintCanvasDrawing(
   canvasHeight: number,
   hiddenItemId: string | null = null,
   clear = true,
+  resolveImage?: CanvasImageResolver,
 ): void {
   if (clear) context.clearRect(0, 0, canvasWidth, canvasHeight);
   for (const layer of drawing.layers) {
     if (!layer.visible) continue;
     const items = hiddenItemId ? layer.items.filter((item) => !('id' in item) || item.id !== hiddenItemId) : layer.items;
-    paintCanvasLayerItems(context, items, layer.filter, canvasWidth, canvasHeight);
+    paintCanvasLayerItems(context, items, layer.filter, canvasWidth, canvasHeight, resolveImage);
   }
 }
 
@@ -58,9 +61,10 @@ export function paintCanvasLayerItems(
   filter: CanvasLayerFilter | undefined,
   canvasWidth: number,
   canvasHeight: number,
+  resolveImage?: CanvasImageResolver,
 ): void {
   const paintItems = (target: CanvasRenderingContext2D) => {
-    for (const item of items) paintCanvasItem(target, item, canvasWidth, canvasHeight);
+    for (const item of items) paintCanvasItem(target, item, canvasWidth, canvasHeight, resolveImage);
   };
   if (filter) paintFilteredLayer(context, filter, paintItems);
   else paintItems(context);
@@ -115,11 +119,31 @@ function paintFilteredLayer(context: CanvasRenderingContext2D, filter: CanvasLay
   context.restore();
 }
 
-export function paintCanvasItem(context: CanvasRenderingContext2D, item: CanvasItem, canvasWidth: number, canvasHeight: number): void {
+export function paintCanvasItem(
+  context: CanvasRenderingContext2D,
+  item: CanvasItem,
+  canvasWidth: number,
+  canvasHeight: number,
+  resolveImage?: CanvasImageResolver,
+): void {
   if (item.kind === 'fill') drawFill(context, item, canvasWidth, canvasHeight);
   else if (item.kind === 'brush') drawBrush(context, item);
   else if (item.kind === 'shape') drawShape(context, item);
+  else if (item.kind === 'image') drawImage(context, item, resolveImage);
   else drawText(context, item);
+}
+
+function drawImage(context: CanvasRenderingContext2D, item: CanvasImageItem, resolveImage?: CanvasImageResolver): void {
+  const source = resolveImage?.(item.attachmentId);
+  if (!source) return;
+  const { left, top, right, bottom } = shapeBounds(item);
+  const width = right - left;
+  const height = bottom - top;
+  if (!(width > 0) || !(height > 0)) return;
+  context.save();
+  applyItemRotation(context, item);
+  context.drawImage(source, left, top, width, height);
+  context.restore();
 }
 
 function applyStrokeStyle(context: CanvasRenderingContext2D, color: string, width: number, dash: CanvasDash | undefined): void {
@@ -196,12 +220,17 @@ interface CanvasTextLine {
 
 // Lines measured from their sized runs; each line is as tall as its largest size.
 function layoutTextLines(context: CanvasRenderingContext2D, item: CanvasTextItem): CanvasTextLine[] {
-  return runsToLines(textItemRuns(item)).map((segments) => {
+  const measure = (text: string, size: number) => {
+    context.font = `${size}px ${item.font}`;
+    return context.measureText(text).width;
+  };
+  const logicalLines = runsToLines(textItemRuns(item));
+  const visualLines = item.width
+    ? logicalLines.flatMap((segments) => wrapTextRunLine(segments, item.width!, measure))
+    : logicalLines;
+  return visualLines.map((segments) => {
     const maxSize = segments.length > 0 ? Math.max(...segments.map((segment) => segment.size)) : item.size;
-    const measured = segments.map((segment) => {
-      context.font = `${segment.size}px ${item.font}`;
-      return { ...segment, width: context.measureText(segment.text).width };
-    });
+    const measured = segments.map((segment) => ({ ...segment, width: measure(segment.text, segment.size) }));
     return { segments: measured, maxSize, width: measured.reduce((total, segment) => total + segment.width, 0) };
   });
 }
@@ -385,9 +414,9 @@ function outlineItem(context: CanvasRenderingContext2D, item: CanvasItem, unit: 
     strokePolyline(context, linePath(item));
     return;
   }
-  const bounds = item.kind === 'text' ? textBounds(item) : item.kind === 'shape' ? shapeBounds(item) : itemBounds(item);
+  const bounds = item.kind === 'text' ? textBounds(item) : item.kind === 'shape' || item.kind === 'image' ? shapeBounds(item) : itemBounds(item);
   if (!bounds) return;
-  const pad = item.kind === 'shape' ? 0 : 4 * unit;
+  const pad = item.kind === 'shape' || item.kind === 'image' ? 0 : 4 * unit;
   context.save();
   applyItemRotation(context, item);
   context.strokeRect(bounds.left - pad, bounds.top - pad, bounds.right - bounds.left + 2 * pad, bounds.bottom - bounds.top + 2 * pad);
@@ -425,7 +454,13 @@ export function paintArtboardBackground(
   context.restore();
 }
 
-export async function renderCanvasDrawingPngBytes(drawing: CanvasDrawing, width: number, height: number, scale: number): Promise<Uint8Array> {
+export async function renderCanvasDrawingPngBytes(
+  drawing: CanvasDrawing,
+  width: number,
+  height: number,
+  scale: number,
+  resolveImage?: CanvasImageResolver,
+): Promise<Uint8Array> {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
@@ -434,7 +469,7 @@ export async function renderCanvasDrawingPngBytes(drawing: CanvasDrawing, width:
     throw new Error('Canvas plugin could not create a 2D context for static export.');
   }
   context.setTransform(scale, 0, 0, scale, 0, 0);
-  paintCanvasDrawing(context, drawing, width, height);
+  paintCanvasDrawing(context, drawing, width, height, null, true, resolveImage);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) {
     throw new Error('Canvas plugin could not encode the drawing as PNG.');

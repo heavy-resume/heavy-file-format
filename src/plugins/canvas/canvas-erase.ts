@@ -40,6 +40,7 @@ export function eraseCanvasDrawing(drawing: CanvasDrawing, layerId: string, eras
 
 function eraseItem(item: CanvasItem, sweeps: EraserSweep[], eraserPath: CanvasPoint[], eraserWidth: number): CanvasItem[] {
   if (item.kind === 'fill') return [cutFill(item, eraserPath, eraserWidth)];
+  if (item.kind === 'image') return [item];
   if (item.kind === 'text') {
     const { left, top, right, bottom } = textBounds(item);
     // Measured in the text's own frame, where its block is axis-aligned.

@@ -1,6 +1,7 @@
-import type { CanvasBrushItem, CanvasDrawing, CanvasItem, CanvasPoint, CanvasShapeItem, CanvasTextItem } from './canvas-drawing-format';
+import type { CanvasBrushItem, CanvasDrawing, CanvasImageItem, CanvasItem, CanvasPoint, CanvasShapeItem, CanvasTextItem } from './canvas-drawing-format';
+import { canvasTextAlign, canvasTextAnchorFraction, normalizeCanvasItem } from './canvas-drawing-format';
 import { fromItemFrame, isRotatableItem, itemRotation, rotatePoint, rotationCenter, withItemRotation } from './canvas-rotation';
-import { distanceToSegment, hitShapeBody, hitTextBody, linePath, shapeBounds, textBounds, type CanvasHandle } from './canvas-shapes';
+import { distanceToSegment, hitBoxBody, hitShapeBody, hitTextBody, linePath, shapeBounds, textBounds, type CanvasHandle } from './canvas-shapes';
 
 // Pure geometry for selecting existing items: hit testing, bounds, box
 // handles, and scaling a selection by dragging its box. Coordinates are
@@ -13,8 +14,8 @@ export interface CanvasBounds {
   bottom: number;
 }
 
-// Items that can be selected carry an id: brush strokes, shapes, and text.
-export type CanvasSelectableItem = (CanvasBrushItem & { id: string }) | CanvasShapeItem | CanvasTextItem;
+// Items that can be selected carry an id: brush strokes, shapes, images, and text.
+export type CanvasSelectableItem = (CanvasBrushItem & { id: string }) | CanvasShapeItem | CanvasTextItem | CanvasImageItem;
 
 export function isSelectableItem(item: CanvasItem): item is CanvasSelectableItem {
   return item.kind !== 'fill' && typeof item.id === 'string' && item.id.length > 0;
@@ -63,6 +64,7 @@ export function unionBounds(items: CanvasItem[]): CanvasBounds | null {
 export function hitItem(item: CanvasItem, point: CanvasPoint, tolerance: number): boolean {
   if (item.kind === 'fill') return false;
   if (item.kind === 'text') return hitTextBody(item, point, tolerance);
+  if (item.kind === 'image') return hitBoxBody(item, point, tolerance);
   if (item.kind === 'shape') return hitShapeBody(item, point, tolerance);
   const reach = tolerance + item.width / 2;
   if (item.points.length === 1) return Math.hypot(point.x - item.points[0]!.x, point.y - item.points[0]!.y) <= reach;
@@ -158,9 +160,16 @@ export function transformItem<T extends CanvasItem>(item: T, from: CanvasBounds,
   if (item.kind === 'text') {
     const factor = (scaleX + scaleY) / 2;
     const scale = (size: number) => Math.min(512, Math.max(1, size * factor));
-    return { ...item, at: map(item.at), size: scale(item.size), ...(item.sizes ? { sizes: item.sizes.map((range) => ({ ...range, size: scale(range.size) })) } : {}) };
+    const width = item.width ? Math.min(4096, Math.max(16, item.width * scaleX)) : undefined;
+    return {
+      ...item,
+      at: map(item.at),
+      size: scale(item.size),
+      ...(item.sizes ? { sizes: item.sizes.map((range) => ({ ...range, size: scale(range.size) })) } : {}),
+      ...(width ? { width } : {}),
+    };
   }
-  if (item.kind === 'shape' && isRotatableItem(item) && itemRotation(item) !== 0) {
+  if ((item.kind === 'shape' || item.kind === 'image') && isRotatableItem(item) && itemRotation(item) !== 0) {
     const radians = (itemRotation(item) * Math.PI) / 180;
     const stretch = (x: number, y: number) => Math.hypot(x * scaleX, y * scaleY);
     const box = shapeBounds(item);
@@ -169,6 +178,7 @@ export function transformItem<T extends CanvasItem>(item: T, from: CanvasBounds,
     const center = map(rotationCenter(item));
     return { ...item, from: { x: center.x - halfWidth, y: center.y - halfHeight }, to: { x: center.x + halfWidth, y: center.y + halfHeight } };
   }
+  if (item.kind === 'image') return { ...item, from: map(item.from), to: map(item.to) };
   if (item.kind === 'shape') return { ...item, from: map(item.from), to: map(item.to), ...(item.control ? { control: map(item.control) } : {}) };
   return item;
 }
@@ -226,10 +236,37 @@ export function transformInFrame<T extends CanvasSelectableItem>(item: T, frame:
   return withItemRotation(translateItem(scaled, center.x - localCenter.x, center.y - localCenter.y), frame.rotation) as T;
 }
 
+// Resizes a single text item's wrapping box width (left/right edge handles)
+// without changing its font size, keeping its anchor aligned to the new box.
+export function resizeTextWidthInFrame(item: CanvasTextItem, frame: CanvasSelectionFrame, to: CanvasBounds): CanvasTextItem {
+  const width = Math.min(4096, Math.max(16, to.right - to.left));
+  const anchor = canvasTextAnchorFraction(canvasTextAlign(item));
+  const localAt = { x: to.left + width * anchor, y: (to.top + to.bottom) / 2 };
+  const at = frame.rotation === 0 ? localAt : rotatePoint(localAt, frame.origin, frame.rotation);
+  return { ...item, at, width };
+}
+
 export function translateItem<T extends CanvasItem>(item: T, dx: number, dy: number): T {
   const shift = (point: CanvasPoint): CanvasPoint => ({ x: point.x + dx, y: point.y + dy });
   if (item.kind === 'brush') return { ...item, points: item.points.map(shift) };
   if (item.kind === 'text') return { ...item, at: shift(item.at) };
+  if (item.kind === 'image') return { ...item, from: shift(item.from), to: shift(item.to) };
   if (item.kind === 'shape') return { ...item, from: shift(item.from), to: shift(item.to), ...(item.control ? { control: shift(item.control) } : {}) };
   return item;
+}
+
+export const CANVAS_PASTE_OFFSET = 16;
+
+// Deep-clones copied items with fresh ids and shifts them by `offset` so pasted
+// copies sit visibly beside the originals and stay independent.
+export function cloneItemsForPaste(
+  items: readonly CanvasSelectableItem[],
+  offset: number,
+  nextId: (prefix: string) => string,
+): CanvasSelectableItem[] {
+  return items.flatMap((item) => {
+    const cloned = normalizeCanvasItem(item);
+    if (!cloned || !isSelectableItem(cloned)) return [];
+    return [translateItem({ ...cloned, id: nextId(cloned.kind) }, offset, offset)];
+  });
 }

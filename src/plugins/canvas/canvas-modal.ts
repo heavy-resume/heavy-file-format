@@ -1,3 +1,5 @@
+import { closeIcon } from '../../icons';
+
 // Small dialogs for canvas settings, following the plugin modal pattern
 // (modal-root > modal-overlay + modal-panel with a modal-head), mounted in the
 // surrounding editor shell so they stay inside the emulated preview frame.
@@ -50,9 +52,12 @@ export function openCanvasModal(options: CanvasModalOptions): CanvasModalHandle 
   title.textContent = options.title;
   const close = document.createElement('button');
   close.type = 'button';
-  close.className = 'ghost';
+  close.className = 'ghost hvy-canvas-action';
   close.dataset.canvasModalAction = 'close';
-  close.textContent = options.closeLabel ?? 'Close';
+  const closeLabel = options.closeLabel ?? 'Close';
+  close.setAttribute('aria-label', closeLabel);
+  close.title = closeLabel;
+  close.innerHTML = closeIcon();
   head.append(title, close);
 
   const body = document.createElement('div');

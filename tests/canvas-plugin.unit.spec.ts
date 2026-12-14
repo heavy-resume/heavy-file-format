@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'vitest';
-import { readCanvasConfig } from '../src/plugins/canvas/canvas';
+import { getAttachment, setAttachment } from '../src/attachments';
 import {
+  cloneComponentFromEditorClipboard,
+  collectBlockAttachments,
+  copyComponentToEditorClipboard,
+  installEditorClipboardAttachments,
+} from '../src/editor-clipboard';
+import { canvasPlugin, readCanvasConfig } from '../src/plugins/canvas/canvas';
+import {
+  collectCanvasImageAttachmentIds,
   normalizeCanvasDrawing,
   normalizeLayerFilter,
   parseCanvasDrawing,
@@ -9,10 +17,13 @@ import {
   type CanvasItem,
 } from '../src/plugins/canvas/canvas-drawing-format';
 import { eraseCanvasDrawing } from '../src/plugins/canvas/canvas-erase';
+import { normalizeCanvasExportFilename } from '../src/plugins/canvas/canvas-export';
 import { applyCanvasHistoryData, createCanvasHistoryData } from '../src/plugins/canvas/canvas-history';
+import { fitImageInCanvas, resizedCanvasSizeForImage } from '../src/plugins/canvas/canvas-images';
 import { addCanvasLineSample, fitCanvasLine, MAX_LINE_SAMPLES } from '../src/plugins/canvas/canvas-line-fit';
-import { constrainShapeEnd, containingBox, lineMidpoint, realignText, resizeShape, snapToShapeOutline, textAnchorInBox } from '../src/plugins/canvas/canvas-shapes';
+import { constrainShapeEnd, containingBox, lineEndStrokes, lineMidpoint, realignText, resizeShape, snapToShapeOutline, textAnchorInBox } from '../src/plugins/canvas/canvas-shapes';
 import { configurePluginBlock } from '../src/plugins/plugin-block';
+import { setHostPlugins } from '../src/plugins/registry';
 import { deserializeDocument } from '../src/serialization';
 
 function singleLayer(items: CanvasItem[]): CanvasDrawing {
@@ -334,6 +345,20 @@ describe('canvas shape geometry', () => {
     expect(containingBox([ellipse], { x: 50, y: 50 })?.id).toBe('shape-oval');
     expect(containingBox([ellipse], { x: 5, y: 5 })).toBeNull();
   });
+
+  test('lineEndStrokes never inverts an arrowhead when the control point overshoots past the tip', () => {
+    const overshotAlong = { kind: 'shape' as const, id: 'a', shape: 'line' as const, from: { x: 0, y: 0 }, to: { x: 100, y: 0 }, control: { x: 140, y: 0 }, color: '#111111', width: 4, endHead: 'arrow' as const };
+    const [headAlong] = lineEndStrokes(overshotAlong);
+    // Rightward arrow: both chevron wings sit behind the tip (x < 100).
+    expect(headAlong!.points[0]!.x).toBeLessThan(100);
+    expect(headAlong!.points[2]!.x).toBeLessThan(100);
+
+    const overshotAngled = { ...overshotAlong, control: { x: 140, y: -40 } };
+    const [headAngled] = lineEndStrokes(overshotAngled);
+    // Clamped to perpendicular (downward): tip is at (100, 0), wings sit above y = 0.
+    expect(headAngled!.points[0]!.y).toBeLessThan(0);
+    expect(headAngled!.points[2]!.y).toBeLessThan(0);
+  });
 });
 
 describe('canvas whiteboard history steps', () => {
@@ -458,6 +483,14 @@ describe('canvas best-fit lines', () => {
     expect(Math.min(...samples.map((sample) => sample.x))).toBeLessThan(30);
     expect(Math.max(...samples.map((sample) => sample.x))).toBeGreaterThan(170);
   });
+
+  test('a drag that backtracks past the end clamps its fitted control point between start and end', () => {
+    const fit = fitCanvasLine({ x: 0, y: 0 }, { x: 100, y: 0 }, [{ x: 60, y: 20 }, { x: 130, y: 20 }], 4);
+
+    expect(fit.control).not.toBeNull();
+    expect(fit.control!.x).toBeGreaterThanOrEqual(5);
+    expect(fit.control!.x).toBeLessThanOrEqual(95);
+  });
 });
 
 describe('canvas layer filters', () => {
@@ -474,5 +507,66 @@ describe('canvas layer filters', () => {
     const afterUndo = applyCanvasHistoryData(after, step, 'undo');
     expect(afterUndo.layers[0]!.filter).toBeUndefined();
     expect(applyCanvasHistoryData(afterUndo, step, 'redo').layers[0]!.filter).toEqual({ invert: true });
+  });
+});
+
+describe('canvas images and attachment isolation', () => {
+  test('round-trips image items, collects their attachment ids, and leaves them untouched by the eraser', () => {
+    const drawing = singleLayer([
+      { kind: 'image', id: 'img-1', attachmentId: 'canvas-image:abc12345', from: { x: 10, y: 20 }, to: { x: 210, y: 120 }, rotation: 15 },
+    ]);
+
+    expect(parseCanvasDrawing(serializeCanvasDrawing(drawing))).toEqual(drawing);
+    expect(collectCanvasImageAttachmentIds(drawing)).toEqual(['canvas-image:abc12345']);
+    expect(eraseCanvasDrawing(drawing, 'layer-1', [{ x: 100, y: 70 }], 20)).toBe(drawing);
+  });
+
+  test('fitImageInCanvas and resizedCanvasSizeForImage compute safe placement and clamped dimensions', () => {
+    expect(fitImageInCanvas(1600, 800, 800, 450)).toEqual({ from: { x: 0, y: 25 }, to: { x: 800, y: 425 } });
+    expect(fitImageInCanvas(200, 100, 800, 450)).toEqual({ from: { x: 300, y: 175 }, to: { x: 500, y: 275 } });
+    expect(resizedCanvasSizeForImage(8192, 4096)).toEqual({ width: 4096, height: 2048 });
+    expect(resizedCanvasSizeForImage(40, 40)).toEqual({ width: 100, height: 100 });
+    expect(normalizeCanvasExportFilename('my sketch.png', 'fallback')).toBe('my-sketch.png');
+  });
+
+  test('before, copy and paste a canvas block into the same or another document, after: drawing and image attachments are forked independently', () => {
+    setHostPlugins([canvasPlugin]);
+    const sourceDoc = deserializeDocument(
+      '---\nhvy_version: 0.1\n---\n\n#! Art\n\n<!--hvy:plugin {"plugin":"hvy.canvas","pluginConfig":{"drawing":"canvas-orig","width":800,"height":450}}-->\nCanvas\n',
+      '.hvy',
+    );
+    const sourceBlock = sourceDoc.sections[0]!.blocks[0]!;
+    const sourceDrawing = singleLayer([
+      { kind: 'image', id: 'img-1', attachmentId: 'canvas-image:orig-img', from: { x: 0, y: 0 }, to: { x: 100, y: 100 } },
+    ]);
+    setAttachment(sourceDoc, 'canvas:canvas-orig', { plugin: 'hvy.canvas' }, new TextEncoder().encode(serializeCanvasDrawing(sourceDrawing)));
+    setAttachment(sourceDoc, 'canvas-image:orig-img', { plugin: 'hvy.canvas', mediaType: 'image/png' }, new Uint8Array([1, 2, 3, 4]));
+
+    const collected = collectBlockAttachments(sourceDoc, sourceBlock);
+    expect(collected.map((entry) => entry.id).sort()).toEqual(['canvas-image:orig-img', 'canvas:canvas-orig']);
+
+    copyComponentToEditorClipboard(sourceBlock, collected, { sourceDocument: sourceDoc });
+
+    // Paste into the same document: original and pasted canvases must have distinct drawing & image attachment IDs.
+    const sameDocClone = cloneComponentFromEditorClipboard()!;
+    installEditorClipboardAttachments(sourceDoc, sameDocClone);
+    const forkedName = readCanvasConfig(sameDocClone.schema.pluginConfig).drawing;
+    expect(forkedName).not.toBe('canvas-orig');
+    const forkedAttachment = getAttachment(sourceDoc, `canvas:${forkedName}`)!;
+    const forkedDrawing = parseCanvasDrawing(new TextDecoder().decode(forkedAttachment.bytes));
+    const forkedImageItem = forkedDrawing.layers[0]!.items[0]!;
+    expect(forkedImageItem.kind).toBe('image');
+    if (forkedImageItem.kind === 'image') {
+      expect(forkedImageItem.attachmentId).not.toBe('canvas-image:orig-img');
+      expect(Array.from(getAttachment(sourceDoc, forkedImageItem.attachmentId)!.bytes)).toEqual([1, 2, 3, 4]);
+    }
+
+    // Paste into a different document: carries both drawing and image attachments cleanly.
+    const targetDoc = deserializeDocument('---\nhvy_version: 0.1\n---\n\n#! Target\n', '.hvy');
+    const crossDocClone = cloneComponentFromEditorClipboard()!;
+    installEditorClipboardAttachments(targetDoc, crossDocClone);
+    const crossName = readCanvasConfig(crossDocClone.schema.pluginConfig).drawing;
+    expect(getAttachment(targetDoc, `canvas:${crossName}`)).not.toBeNull();
+    expect(targetDoc.attachments).toHaveLength(2);
   });
 });

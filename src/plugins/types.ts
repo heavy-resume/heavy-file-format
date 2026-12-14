@@ -343,6 +343,23 @@ export interface HvyPluginHooks {
   documentChange?: HvyPluginHookHandler | HvyPluginHookHandler[];
 }
 
+export interface HvyPluginAttachmentForkContext {
+  block: VisualBlock;
+  document: VisualDocument;
+  sourceAttachments: ReadonlyMap<string, DocumentAttachment>;
+  writeAttachment(id: string, meta: JsonObject, bytes: Uint8Array): void;
+}
+
+export interface HvyPluginAttachmentsCapability {
+  // Returns tail attachment IDs owned by this plugin block (for clipboard copy).
+  collectBlockAttachmentIds?(block: VisualBlock, document: VisualDocument): string[];
+  // Forks/remaps per-block attachments and pluginConfig when a cloned block is
+  // pasted into a document, so pasted instances do not share mutable data.
+  // Returns source attachment IDs that were forked so the host does not also
+  // install the un-forked originals.
+  forkBlockAttachments?(ctx: HvyPluginAttachmentForkContext): string[] | void;
+}
+
 export interface HvyPlugin {
   // Stable namespace-qualified identifier serialized as block.schema.plugin.
   id: string;
@@ -397,6 +414,8 @@ export interface HvyPlugin {
   pdf?: HvyPluginPdfCapability;
   // Optional undo/redo handlers for steps recorded through ctx.history.record.
   history?: HvyPluginHistoryCapability;
+  // Optional per-block attachment hooks for editor copy/paste isolation.
+  attachments?: HvyPluginAttachmentsCapability;
   // Optional searchable description of what the plugin renders for this block.
   // Agent-facing consumers label it as rendered output so it is not confused
   // with literal serialized HVY text.

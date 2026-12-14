@@ -52,6 +52,10 @@ export function canvasTextIcon(): string {
   return icon('<path d="M5 6.5V5h14v1.5M12 5v14M9 19h6"/>');
 }
 
+export function canvasImageIcon(): string {
+  return icon('<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m20.5 15.5-4.5-4.5-6.5 6.5"/>');
+}
+
 export function canvasGripIcon(): string {
   return '<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="9" cy="6.5" r="1.6"/><circle cx="15" cy="6.5" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="17.5" r="1.6"/><circle cx="15" cy="17.5" r="1.6"/></g></svg>';
 }

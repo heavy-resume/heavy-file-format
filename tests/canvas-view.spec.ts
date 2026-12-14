@@ -419,3 +419,58 @@ test('download image dispatches cancelable hvy:download-attachment with Uint8Arr
   expect((captured as Array<{ byteLength: number }>)[0]!.byteLength).toBeGreaterThan(0);
 });
 
+test('download image dialog can save the exported PNG as a document image attachment', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  await page.locator('.hvy-canvas-toolbar').getByRole('button', { name: 'Download image' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Download image' });
+  await dialog.locator('.hvy-canvas-export-filename').fill('diagram-snapshot.png');
+  await dialog.getByRole('button', { name: 'Save as image attachment' }).click();
+  await expect(dialog).toBeHidden();
+
+  const saved = await page.evaluate(async () => {
+    const { getImageAttachment } = await import('/src/attachments.ts');
+    const mount = (window as typeof window & { canvasTestMount: { getDocument(): Parameters<typeof getImageAttachment>[0] } }).canvasTestMount;
+    const attachment = getImageAttachment(mount.getDocument(), 'diagram-snapshot.png');
+    return attachment ? { mediaType: attachment.meta.mediaType, byteLength: attachment.bytes.byteLength } : null;
+  });
+  expect(saved).toEqual({ mediaType: 'image/png', byteLength: expect.any(Number) });
+  expect(saved!.byteLength).toBeGreaterThan(0);
+});
+
+test('adding an image offers Fit to canvas or Resize canvas with before/after dimensions', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+
+  // Create a 600 x 300 PNG in-browser and feed it to the hidden image file input.
+  const pngBuffer = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 600;
+    canvas.height = 300;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#00aa55';
+    ctx.fillRect(0, 0, 600, 300);
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), 'image/png'));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+
+  const fileInput = page.locator('.hvy-canvas-plugin input[type="file"]');
+  await fileInput.setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(pngBuffer) });
+
+  const dialog = page.getByRole('dialog', { name: 'Add image to canvas' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.hvy-canvas-image-resize-preview')).toHaveText('Resize canvas: 400 × 200 px → 600 × 300 px');
+  await dialog.getByRole('button', { name: 'Resize canvas', exact: true }).click();
+  await expect(dialog).toBeHidden();
+
+  const items = (await readLayers(page))[0]!.items;
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({ kind: 'image', from: { x: 0, y: 0 }, to: { x: 600, y: 300 } });
+  await expect(page.locator('.hvy-canvas-toolbar').getByRole('button', { name: 'Select', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const updatedConfig = await page.evaluate(() => {
+    const mount = (window as typeof window & { canvasTestMount: { getDocument(): { sections: Array<{ blocks: Array<{ schema: { pluginConfig: Record<string, unknown> } }> }> } } }).canvasTestMount;
+    return mount.getDocument().sections[0]!.blocks[0]!.schema.pluginConfig;
+  });
+  expect(updatedConfig).toMatchObject({ width: 600, height: 300 });
+});
+

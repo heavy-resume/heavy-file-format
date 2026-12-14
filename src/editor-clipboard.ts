@@ -2,6 +2,7 @@ import { cloneReusableBlock, cloneReusableSection, createEmptyBlock } from './do
 import { getImageAttachmentId, setAttachment } from './attachments';
 import { isBuiltinComponentName, resolveBaseComponentFromMeta } from './component-defs';
 import { isPdfAllowedComponent, isPdfAllowedComponentInstance, isPdfDocument } from './pdf-document-capabilities';
+import { getHostPlugin } from './plugins/registry';
 import { applyReusableTemplateValues, extractReusableTemplateVariablesFromDefinition } from './reusable-template-values';
 import type { BlockSchema, VisualBlock, VisualSection } from './editor/types';
 import type { ComponentDefinition, DocumentAttachment, HvyEditorClipboardHost, HvyEditorClipboardPayload, VisualDocument } from './types';
@@ -64,20 +65,63 @@ export function cloneAttachmentsFromEditorClipboard(): DocumentAttachment[] {
 
 export function collectBlockAttachments(document: VisualDocument, block: VisualBlock): DocumentAttachment[] {
   const attachmentIds = new Set<string>();
-  collectBlockAttachmentIds(block, attachmentIds);
+  collectBlockAttachmentIds(block, attachmentIds, document);
   return document.attachments.filter((attachment) => attachmentIds.has(attachment.id));
 }
 
 export function collectSectionAttachments(document: VisualDocument, section: VisualSection): DocumentAttachment[] {
   const attachmentIds = new Set<string>();
-  collectSectionAttachmentIds(section, attachmentIds);
+  collectSectionAttachmentIds(section, attachmentIds, document);
   return document.attachments.filter((attachment) => attachmentIds.has(attachment.id));
 }
 
-export function installEditorClipboardAttachments(document: VisualDocument): void {
-  cloneAttachmentsFromEditorClipboard().forEach((attachment) => {
-    setAttachment(document, attachment.id, attachment.meta, attachment.bytes);
+export function installEditorClipboardAttachments(
+  document: VisualDocument,
+  pastedTarget?: VisualBlock | VisualSection | null,
+): void {
+  const clipboardAttachments = cloneAttachmentsFromEditorClipboard();
+  const sourceAttachments = new Map<string, DocumentAttachment>(
+    clipboardAttachments.map((attachment) => [attachment.id, attachment]),
+  );
+  const forkedSourceIds = new Set<string>();
+  if (pastedTarget) {
+    const blocks = 'blocks' in pastedTarget ? pastedTarget.blocks : [pastedTarget];
+    for (const block of blocks) {
+      forkPluginBlockAttachments(block, document, sourceAttachments, forkedSourceIds);
+    }
+  }
+  clipboardAttachments.forEach((attachment) => {
+    if (!forkedSourceIds.has(attachment.id)) {
+      setAttachment(document, attachment.id, attachment.meta, attachment.bytes);
+    }
   });
+}
+
+function forkPluginBlockAttachments(
+  block: VisualBlock,
+  document: VisualDocument,
+  sourceAttachments: ReadonlyMap<string, DocumentAttachment>,
+  forkedSourceIds: Set<string>,
+): void {
+  if (block.schema.kind === 'plugin' && block.schema.plugin) {
+    const plugin = getHostPlugin(block.schema.plugin);
+    if (plugin?.attachments?.forkBlockAttachments) {
+      const owned = plugin.attachments.collectBlockAttachmentIds?.(block, document) ?? [];
+      owned.forEach((id) => forkedSourceIds.add(id));
+      const consumed = plugin.attachments.forkBlockAttachments({
+        block,
+        document,
+        sourceAttachments,
+        writeAttachment: (id, meta, bytes) => setAttachment(document, id, meta, bytes),
+      });
+      if (Array.isArray(consumed)) consumed.forEach((id) => forkedSourceIds.add(id));
+    }
+  }
+  (block.schema.containerBlocks ?? []).forEach((child) => forkPluginBlockAttachments(child, document, sourceAttachments, forkedSourceIds));
+  (block.schema.componentListBlocks ?? []).forEach((child) => forkPluginBlockAttachments(child, document, sourceAttachments, forkedSourceIds));
+  (block.schema.expandableStubBlocks?.children ?? []).forEach((child) => forkPluginBlockAttachments(child, document, sourceAttachments, forkedSourceIds));
+  (block.schema.expandableContentBlocks?.children ?? []).forEach((child) => forkPluginBlockAttachments(child, document, sourceAttachments, forkedSourceIds));
+  (block.schema.gridItems ?? []).forEach((item) => forkPluginBlockAttachments(item.block, document, sourceAttachments, forkedSourceIds));
 }
 
 export function installEditorClipboardComponentDefinitions(document: VisualDocument): void {
@@ -190,11 +234,11 @@ function cloneAttachments(attachments: DocumentAttachment[]): DocumentAttachment
   }));
 }
 
-function collectSectionAttachmentIds(section: VisualSection, attachmentIds: Set<string>): void {
-  section.blocks.forEach((block) => collectBlockAttachmentIds(block, attachmentIds));
+function collectSectionAttachmentIds(section: VisualSection, attachmentIds: Set<string>, document: VisualDocument): void {
+  section.blocks.forEach((block) => collectBlockAttachmentIds(block, attachmentIds, document));
 }
 
-function collectBlockAttachmentIds(block: VisualBlock, attachmentIds: Set<string>): void {
+function collectBlockAttachmentIds(block: VisualBlock, attachmentIds: Set<string>, document: VisualDocument): void {
   const imageFile = typeof block.schema.imageFile === 'string' ? block.schema.imageFile.trim() : '';
   if (imageFile) {
     attachmentIds.add(getImageAttachmentId(imageFile));
@@ -204,11 +248,17 @@ function collectBlockAttachmentIds(block: VisualBlock, attachmentIds: Set<string
       attachmentIds.add(getImageAttachmentId(image.imageFile.trim()));
     }
   });
-  (block.schema.containerBlocks ?? []).forEach((child) => collectBlockAttachmentIds(child, attachmentIds));
-  (block.schema.componentListBlocks ?? []).forEach((child) => collectBlockAttachmentIds(child, attachmentIds));
-  (block.schema.expandableStubBlocks?.children ?? []).forEach((child) => collectBlockAttachmentIds(child, attachmentIds));
-  (block.schema.expandableContentBlocks?.children ?? []).forEach((child) => collectBlockAttachmentIds(child, attachmentIds));
-  (block.schema.gridItems ?? []).forEach((item) => collectBlockAttachmentIds(item.block, attachmentIds));
+  if (block.schema.kind === 'plugin' && block.schema.plugin) {
+    const plugin = getHostPlugin(block.schema.plugin);
+    (plugin?.attachments?.collectBlockAttachmentIds?.(block, document) ?? []).forEach((id) => {
+      if (id.trim()) attachmentIds.add(id.trim());
+    });
+  }
+  (block.schema.containerBlocks ?? []).forEach((child) => collectBlockAttachmentIds(child, attachmentIds, document));
+  (block.schema.componentListBlocks ?? []).forEach((child) => collectBlockAttachmentIds(child, attachmentIds, document));
+  (block.schema.expandableStubBlocks?.children ?? []).forEach((child) => collectBlockAttachmentIds(child, attachmentIds, document));
+  (block.schema.expandableContentBlocks?.children ?? []).forEach((child) => collectBlockAttachmentIds(child, attachmentIds, document));
+  (block.schema.gridItems ?? []).forEach((item) => collectBlockAttachmentIds(item.block, attachmentIds, document));
 }
 
 function collectReferencedComponentDefinitions(document: VisualDocument, blocks: VisualBlock[]): ComponentDefinition[] {

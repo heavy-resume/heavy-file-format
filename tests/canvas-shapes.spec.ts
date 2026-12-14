@@ -317,3 +317,18 @@ test('before, click inside a hollow rectangle with the fill tool, then outside: 
   await clickCanvas(page, [320, 90]);
   expect((await readItems(page)).map((item) => item.kind)).toEqual(['shape', 'fill']);
 });
+
+test('a straight arrow drag that snaps and unsnaps past a box edge stays straight', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  await chooseTool(page, 'Rectangle');
+  await drag(page, [140, 108], [220, 170]);
+  await clickCanvas(page, [380, 12]);
+
+  // Drag straight along y = 100 (within snap reach of the box's top edge at y = 108, then past it).
+  await chooseTool(page, 'Arrow');
+  await slowDrag(page, [[40, 100], [100, 100], [180, 100], [260, 100], [320, 100]]);
+
+  const arrow = (await readItems(page)).find((item) => item.shape === 'line')!;
+  expect(arrow.control).toBeUndefined();
+});

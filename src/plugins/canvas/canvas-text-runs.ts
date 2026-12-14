@@ -76,6 +76,66 @@ export function runsToLines(runs: CanvasTextRun[]): CanvasTextRun[][] {
   return lines;
 }
 
+// Wraps one logical line of runs to fit within `maxWidth`, breaking at word
+// boundaries and falling back to character breaks for single words wider than
+// `maxWidth`.
+export function wrapTextRunLine(
+  segments: CanvasTextRun[],
+  maxWidth: number,
+  measure: (text: string, size: number) => number,
+): CanvasTextRun[][] {
+  if (segments.length === 0 || !(maxWidth > 0)) return [segments];
+  const lines: CanvasTextRun[][] = [];
+  let current: CanvasTextRun[] = [];
+  let currentWidth = 0;
+
+  const flush = () => {
+    while (current.length > 0 && /^\s+$/.test(current[current.length - 1]!.text)) current.pop();
+    lines.push(mergeRuns(current));
+    current = [];
+    currentWidth = 0;
+  };
+
+  for (const segment of segments) {
+    const tokens = segment.text.match(/\S+|\s+/g) ?? [];
+    for (const token of tokens) {
+      const isSpace = /^\s+$/.test(token);
+      if (isSpace && current.length === 0) continue;
+      const tokenWidth = measure(token, segment.size);
+      if (current.length > 0 && currentWidth + tokenWidth > maxWidth) {
+        flush();
+        if (isSpace) continue;
+      }
+      if (!isSpace && current.length === 0 && tokenWidth > maxWidth) {
+        // Word itself is wider than maxWidth: break by character.
+        let chunk = '';
+        let chunkWidth = 0;
+        for (const ch of token) {
+          const chWidth = measure(ch, segment.size);
+          if (chunk && chunkWidth + chWidth > maxWidth) {
+            current.push({ text: chunk, size: segment.size });
+            flush();
+            chunk = ch;
+            chunkWidth = chWidth;
+          } else {
+            chunk += ch;
+            chunkWidth += chWidth;
+          }
+        }
+        if (chunk) {
+          current.push({ text: chunk, size: segment.size });
+          currentWidth = chunkWidth;
+        }
+        continue;
+      }
+      current.push({ text: token, size: segment.size });
+      currentWidth += tokenWidth;
+    }
+  }
+  if (current.length > 0 || lines.length === 0) flush();
+  return lines;
+}
+
 export function sizeAtOffset(runs: CanvasTextRun[], offset: number, fallback: number): number {
   let position = 0;
   for (const run of runs) {

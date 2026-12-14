@@ -15,6 +15,7 @@ import {
   canvasSelectIcon,
   canvasTextAlignIcon,
   canvasTextIcon,
+  canvasImageIcon,
 } from './canvas-icons';
 import { makeCanvasFontSizeControl, type CanvasFontSizeControl } from './canvas-font-size-control';
 import type { CanvasSelectableItem } from './canvas-selection';
@@ -65,8 +66,10 @@ export interface CanvasToolbarActions {
   setConfig(patch: JsonObject): void;
   // Opens the canvas settings dialog (artboard size, grid).
   openSettings(invoker: HTMLElement): void;
-  // Opens the export dialog (PNG / SVG download).
+  // Opens the export dialog (PNG download / save as image attachment).
   openExport(invoker: HTMLElement): void;
+  // Opens the image file picker to insert an image onto the active layer.
+  addImage(invoker: HTMLElement): void;
   setFillColor(color: string | null): void;
   setLineStyle(style: CanvasLineStyle): void;
   // Applies to the text being edited, else the selection, else new text.
@@ -99,17 +102,18 @@ export function renderCanvasToolbar(toolbar: HTMLElement, model: CanvasToolbarMo
   // With a selection, controls show its first item's values and edit every
   // item they apply to.
   const firstText = selection.find((item) => item.kind === 'text');
-  const firstStroked = selection.find((item) => item.kind !== 'text');
+  const firstStroked = selection.find((item) => item.kind === 'brush' || item.kind === 'shape');
+  const firstColored = selection.find((item) => item.kind !== 'image');
   const firstLine = selection.find((item) => item.kind === 'shape' && item.shape === 'line');
   const firstFillable = selection.find((item) => item.kind === 'shape' && item.shape !== 'line');
-  const textContext = hasSelection ? !firstStroked : model.tool === 'text';
+  const textContext = hasSelection ? Boolean(firstText) && !firstStroked : model.tool === 'text';
   const lineContext = hasSelection ? Boolean(firstLine) : model.tool === 'arrow';
   const outlineContext = hasSelection ? Boolean(firstStroked) && !firstLine : model.tool === 'rect' || model.tool === 'ellipse';
   const fillContext = hasSelection ? Boolean(firstFillable) : model.tool === 'rect' || model.tool === 'ellipse';
   const selected = hasSelection;
 
-  const color = selection[0]?.color ?? model.color;
-  const activeFill = firstFillable ? firstFillable.fillColor ?? null : model.fillColor;
+  const color = firstColored?.color ?? model.color;
+  const activeFill = firstFillable?.kind === 'shape' ? firstFillable.fillColor ?? null : model.fillColor;
   const swatchFill = activeFill ?? model.lastFillColor;
   const lineStyle: CanvasLineStyle = firstStroked
     ? {
@@ -127,8 +131,11 @@ export function renderCanvasToolbar(toolbar: HTMLElement, model: CanvasToolbarMo
   toolbar.append(row);
 
   const sizeContext = hasSelection ? Boolean(firstStroked) : SIZED_TOOLS.includes(model.tool);
+  const addImage = makeActionButton('Add image', canvasImageIcon(), () => actions.addImage(addImage));
+  const toolPicker = makeToolPicker(model.tool, actions.setTool);
+  toolPicker.querySelector('.hvy-canvas-tool-picker')?.appendChild(addImage);
   row.append(
-    makeToolPicker(model.tool, actions.setTool),
+    toolPicker,
     makeColorControl(color, (next) => (selected ? actions.styleSelected({ color: next }) : actions.setConfig({ strokeColor: next }))),
   );
   if (fillContext) {

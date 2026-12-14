@@ -1,7 +1,7 @@
 import type { CanvasBrushItem, CanvasItem, CanvasLineEnd, CanvasPoint, CanvasShapeItem, CanvasShapeType, CanvasTextAlign, CanvasTextItem } from './canvas-drawing-format';
 import { canvasTextAlign, canvasTextAnchorFraction, withCanvasTextAlign } from './canvas-drawing-format';
 import { fromItemFrame, toItemFrame, type CanvasRotatableItem } from './canvas-rotation';
-import { runsToLines, textItemRuns } from './canvas-text-runs';
+import { runsToLines, textItemRuns, wrapTextRunLine } from './canvas-text-runs';
 
 // Pure geometry for shapes and text: constraints, outlines, handles, hit
 // testing, and snapping. Coordinates are logical canvas units.
@@ -30,7 +30,7 @@ export function constrainShapeEnd(shape: CanvasShapeType, from: CanvasPoint, to:
 }
 
 // The box spanned by from/to, before the shape's rotation.
-export function shapeBounds(shape: CanvasShapeItem): { left: number; top: number; right: number; bottom: number } {
+export function shapeBounds(shape: { from: CanvasPoint; to: CanvasPoint }): { left: number; top: number; right: number; bottom: number } {
   return {
     left: Math.min(shape.from.x, shape.to.x),
     top: Math.min(shape.from.y, shape.to.y),
@@ -71,9 +71,28 @@ export function lineEndStrokes(shape: CanvasShapeItem): Array<{ points: CanvasPo
   if (shape.shape !== 'line') return [];
   const length = Math.max(10, shape.width * 3.2);
   const spread = Math.PI / 7;
-  const marker = (end: CanvasLineEnd, tip: CanvasPoint, toward: CanvasPoint) => {
+  const marker = (end: CanvasLineEnd, tip: CanvasPoint, toward: CanvasPoint, opposite: CanvasPoint) => {
     if (end === 'round') return { points: [tip], width: Math.max(8, shape.width * 2.5) };
-    const angle = Math.atan2(tip.y - toward.y, tip.x - toward.x);
+    let dx = tip.x - toward.x;
+    let dy = tip.y - toward.y;
+    const chordX = tip.x - opposite.x;
+    const chordY = tip.y - opposite.y;
+    const chordLenSq = chordX * chordX + chordY * chordY;
+    // Never invert the arrowhead against the line's chord direction: if the
+    // control point overshoots past `tip`, remove the backward component along
+    // the chord (or fall back to the chord when tangent is degenerate).
+    if (chordLenSq > 1e-9) {
+      const dot = dx * chordX + dy * chordY;
+      if (dot < 0) {
+        dx -= (dot / chordLenSq) * chordX;
+        dy -= (dot / chordLenSq) * chordY;
+      }
+      if (dx * dx + dy * dy < 1e-6) {
+        dx = chordX;
+        dy = chordY;
+      }
+    }
+    const angle = Math.atan2(dy, dx);
     return {
       points: [
         { x: tip.x - Math.cos(angle - spread) * length, y: tip.y - Math.sin(angle - spread) * length },
@@ -84,8 +103,8 @@ export function lineEndStrokes(shape: CanvasShapeItem): Array<{ points: CanvasPo
     };
   };
   const strokes: Array<{ points: CanvasPoint[]; width: number }> = [];
-  if (shape.startHead) strokes.push(marker(shape.startHead, shape.from, shape.control ?? shape.to));
-  if (shape.endHead) strokes.push(marker(shape.endHead, shape.to, shape.control ?? shape.from));
+  if (shape.startHead) strokes.push(marker(shape.startHead, shape.from, shape.control ?? shape.to, shape.to));
+  if (shape.endHead) strokes.push(marker(shape.endHead, shape.to, shape.control ?? shape.from, shape.from));
   return strokes;
 }
 
@@ -152,6 +171,10 @@ export function hitShapeBody(shape: CanvasShapeItem, point: CanvasPoint, toleran
   return withinBox(shapeBounds(shape), toItemFrame(shape, point), tolerance);
 }
 
+export function hitBoxBody(item: CanvasItem & { from: CanvasPoint; to: CanvasPoint }, point: CanvasPoint, tolerance: number): boolean {
+  return withinBox(shapeBounds(item), toItemFrame(item, point), tolerance);
+}
+
 function withinBox(box: { left: number; top: number; right: number; bottom: number }, point: CanvasPoint, margin: number): boolean {
   return point.x >= box.left - margin && point.x <= box.right + margin && point.y >= box.top - margin && point.y <= box.bottom + margin;
 }
@@ -191,11 +214,18 @@ export function moveCanvasItem<T extends CanvasShapeItem | CanvasTextItem>(item:
 
 // The text block's box around `at`, before the text's rotation.
 export function textBounds(item: CanvasTextItem): { left: number; top: number; right: number; bottom: number } {
-  let width = 0;
+  const estimate = (text: string, size: number) => text.length * size * TEXT_GLYPH_WIDTH;
+  const logicalLines = runsToLines(textItemRuns(item));
+  const visualLines = item.width
+    ? logicalLines.flatMap((segments) => wrapTextRunLine(segments, item.width!, estimate))
+    : logicalLines;
+  let width = item.width ?? 0;
   let height = 0;
-  for (const segments of runsToLines(textItemRuns(item))) {
-    const lineWidth = segments.reduce((total, segment) => total + segment.text.length * segment.size * TEXT_GLYPH_WIDTH, 0);
-    width = Math.max(width, lineWidth);
+  for (const segments of visualLines) {
+    if (!item.width) {
+      const lineWidth = segments.reduce((total, segment) => total + estimate(segment.text, segment.size), 0);
+      width = Math.max(width, lineWidth);
+    }
     height += (segments.length > 0 ? Math.max(...segments.map((segment) => segment.size)) : item.size) * TEXT_LINE_HEIGHT;
   }
   const left = item.at.x - width * canvasTextAnchorFraction(canvasTextAlign(item));

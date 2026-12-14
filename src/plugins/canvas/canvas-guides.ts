@@ -44,7 +44,7 @@ export function collectGuideTargets(drawing: CanvasDrawing, excludeIds: Readonly
       if (item.kind === 'text') {
         xs.push(item.at.x);
         ys.push(item.at.y);
-      } else if (item.shape === 'line') {
+      } else if (item.kind === 'shape' && item.shape === 'line') {
         xs.push(item.from.x, item.to.x);
         ys.push(item.from.y, item.to.y);
       } else {

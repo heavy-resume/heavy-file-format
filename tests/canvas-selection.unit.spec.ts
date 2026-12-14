@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 import type { CanvasDrawing, CanvasItem } from '../src/plugins/canvas/canvas-drawing-format';
 import { collectGuideTargets, snapBoundsToGuides, snapPointToGuides } from '../src/plugins/canvas/canvas-guides';
 import { rotateItem } from '../src/plugins/canvas/canvas-rotation';
-import { findItemsInBox, findTopmostItem, frameCenter, resizeBounds, selectionFrame, transformInFrame, transformItem } from '../src/plugins/canvas/canvas-selection';
-import { applySizeToRuns, runsToLines, runsToTextFields, textItemRuns } from '../src/plugins/canvas/canvas-text-runs';
+import { CANVAS_PASTE_OFFSET, cloneItemsForPaste, findItemsInBox, findTopmostItem, frameCenter, resizeBounds, resizeTextWidthInFrame, selectionFrame, transformInFrame, transformItem } from '../src/plugins/canvas/canvas-selection';
+import { applySizeToRuns, runsToLines, runsToTextFields, textItemRuns, wrapTextRunLine } from '../src/plugins/canvas/canvas-text-runs';
 
 const box: CanvasItem = { kind: 'shape', id: 'shape-box', shape: 'rect', from: { x: 100, y: 100 }, to: { x: 200, y: 160 }, color: '#111111', width: 2 };
 const arrow: CanvasItem = { kind: 'shape', id: 'shape-arrow', shape: 'line', from: { x: 200, y: 130 }, to: { x: 320, y: 130 }, color: '#111111', width: 2 };
@@ -164,6 +164,35 @@ describe('canvas text with mixed font sizes', () => {
     expect(runsToLines([{ text: 'One\nTw', size: 18 }, { text: 'o', size: 32 }])).toEqual([
       [{ text: 'One', size: 18 }],
       [{ text: 'Tw', size: 18 }, { text: 'o', size: 32 }],
+    ]);
+  });
+
+  test('wrapTextRunLine wraps at word boundaries and resizeTextWidthInFrame narrows without scaling font size', () => {
+    const wrapped = wrapTextRunLine([{ text: 'Alpha beta gamma', size: 20 }], 60, (text) => text.length * 10);
+    expect(wrapped).toEqual([
+      [{ text: 'Alpha', size: 20 }],
+      [{ text: 'beta', size: 20 }],
+      [{ text: 'gamma', size: 20 }],
+    ]);
+
+    const text = { kind: 'text' as const, id: 't1', text: 'Alpha beta gamma', at: { x: 100, y: 100 }, align: 'left' as const, size: 20, color: '#111111', font: 'sans-serif' };
+    const frame = selectionFrame([text])!;
+    const narrowed = resizeTextWidthInFrame(text, frame, { left: frame.box.left, top: frame.box.top, right: frame.box.left + 80, bottom: frame.box.bottom });
+    expect(narrowed.size).toBe(20);
+    expect(narrowed.width).toBe(80);
+    expect(narrowed.at.x).toBe(100);
+  });
+});
+
+describe('canvas copy and paste', () => {
+  test('cloneItemsForPaste assigns fresh ids, offsets every item kind, and does not share mutable points', () => {
+    let counter = 0;
+    const pasted = cloneItemsForPaste([box, scribble, label], CANVAS_PASTE_OFFSET, (prefix) => `${prefix}-copy-${++counter}`);
+
+    expect(pasted).toEqual([
+      { ...box, id: 'shape-copy-1', from: { x: 116, y: 116 }, to: { x: 216, y: 176 } },
+      { ...scribble, id: 'brush-copy-2', points: [{ x: 136, y: 136 }, { x: 196, y: 156 }] },
+      { ...label, id: 'text-copy-3', at: { x: 416, y: 66 } },
     ]);
   });
 });

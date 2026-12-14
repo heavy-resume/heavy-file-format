@@ -22,6 +22,7 @@ import {
   frameRotateHandles,
   hitItem,
   resizeBounds,
+  resizeTextWidthInFrame,
   selectionFrame,
   toFrame,
   transformInFrame,
@@ -96,6 +97,8 @@ type Gesture =
     before: CanvasDrawing;
     shape: CanvasShapeType;
     from: CanvasPoint;
+    // Unsnapped press point, used to fit freehand curves without snap jumps.
+    rawFrom: CanvasPoint;
     draft: CanvasShapeItem | null;
     snapping: Snapping;
     // Lines only: freehand samples for the best-fit line, taken at a fixed rate.
@@ -317,13 +320,17 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
       gesture = gestureOnSelection(point, event);
       if (!gesture && tool === 'select') {
         const hit = findTopmostItem(host.getDrawing(), host.selectionLayerIds(), point, BODY_TOLERANCE_PX * host.unitsPerPixel());
-        const currentIds = host.selectedItems().map((item) => item.id);
+        const current = host.selectedItems();
+        const currentIds = current.map((item) => item.id);
         if (hit) {
-          host.select(event.shiftKey ? [...currentIds, hit.item.id] : [hit.item.id]);
-          gesture = startMove(point, host.selectedItems(), null, null);
+          // Start the gesture before updating selection so toolbar rebuilds wait
+          // until pointer-up and cannot shift the canvas or pan mid-grab.
+          const nextSelection = event.shiftKey ? [...current, hit.item] : [hit.item];
+          gesture = startMove(point, nextSelection, null, null);
+          host.select(nextSelection.map((item) => item.id));
         } else {
-          if (!event.shiftKey) host.select([]);
           gesture = { kind: 'marquee', start: point, baseIds: event.shiftKey ? currentIds : [] };
+          if (!event.shiftKey) host.select([]);
         }
       } else if (!gesture) {
         gesture = { kind: 'pending', start: point, clientX: event.clientX, clientY: event.clientY };
@@ -380,7 +387,7 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
       const snapping = startSnapping([]);
       const from = free ? gesture.start : shape === 'line' ? snapLineEnd(gesture.start, snapping, null).point : snapPoint(gesture.start, snapping);
       snapping.hold = { x: null, y: null };
-      gesture = { kind: 'create', before: cloneDrawing(host.getDrawing()), shape, from, draft: null, snapping, samples: [], lastSampleAt: event.timeStamp };
+      gesture = { kind: 'create', before: cloneDrawing(host.getDrawing()), shape, from, rawFrom: gesture.start, draft: null, snapping, samples: [], lastSampleAt: event.timeStamp };
     }
     if (gesture.kind === 'create') {
       let to: CanvasPoint;
@@ -397,14 +404,19 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
       if (gesture.shape === 'line' && !event.shiftKey) {
         const tolerance = Math.max(
           LINE_STRAIGHT_TOLERANCE_PX * host.unitsPerPixel(),
-          LINE_STRAIGHT_TOLERANCE_RATIO * Math.hypot(to.x - gesture.from.x, to.y - gesture.from.y),
+          LINE_STRAIGHT_TOLERANCE_RATIO * Math.hypot(point.x - gesture.rawFrom.x, point.y - gesture.rawFrom.y),
         );
         if (event.timeStamp - gesture.lastSampleAt >= LINE_SAMPLE_INTERVAL_MS) {
-          gesture.samples = addCanvasLineSample(gesture.from, to, gesture.samples, point);
+          gesture.samples = addCanvasLineSample(gesture.rawFrom, point, gesture.samples, point);
           gesture.lastSampleAt = event.timeStamp;
         }
-        const { control } = fitCanvasLine(gesture.from, to, gesture.samples, tolerance);
-        if (control) draft.control = control;
+        const { control } = fitCanvasLine(gesture.rawFrom, point, gesture.samples, tolerance);
+        if (control) {
+          draft.control = {
+            x: control.x + ((gesture.from.x - gesture.rawFrom.x) + (to.x - point.x)) / 2,
+            y: control.y + ((gesture.from.y - gesture.rawFrom.y) + (to.y - point.y)) / 2,
+          };
+        }
       }
       gesture.draft = draft;
       host.setPreview(draft);
@@ -425,7 +437,14 @@ export function attachCanvasPointer(host: CanvasPointerHost): { isInteracting():
       const snaps = !free && frame.rotation === 0;
       const target = snaps ? snapPoint(point, gesture.snapping) : point;
       if (!snaps) host.setOverlay({ guides: NO_GUIDE_LINES });
-      const box = resizeBounds(frame.box, gesture.handle, toFrame(frame, target), event.shiftKey, 2 * host.unitsPerPixel());
+      const singleTextWidthResize = gesture.originals.length === 1 && gesture.originals[0]!.kind === 'text' && (gesture.handle === 'e' || gesture.handle === 'w');
+      const minimum = singleTextWidthResize ? 16 : 2 * host.unitsPerPixel();
+      const box = resizeBounds(frame.box, gesture.handle, toFrame(frame, target), event.shiftKey, minimum);
+      if (singleTextWidthResize) {
+        const original = gesture.originals[0]! as CanvasTextItem;
+        host.showDrawing(replaceItems(gesture.before, new Map([[original.id, resizeTextWidthInFrame(original, frame, box)]])));
+        return;
+      }
       host.showDrawing(replaceItems(gesture.before, new Map(gesture.originals.map((item) => [item.id, transformInFrame(item, frame, box)]))));
       return;
     }

@@ -1,54 +1,88 @@
-import type { VisualBlock } from '../../editor/types';
-import { isPdfDocument } from '../../pdf-document-rules';
-import { invertCssColor } from '../../theme';
+import { getImageAttachmentId } from '../../attachments';
 import { getElementCssZoom, toLocalCssPx } from '../../css-zoom';
-import type { VisualDocument } from '../../types';
+import type { VisualBlock } from '../../editor/types';
+import { invertCssColor } from '../../theme';
 import { writePluginStaticImageBlock } from '../plugin-static-image-block';
 import { CANVAS_PLUGIN_ID, createBuiltInPluginMetadata } from '../registry';
-import type { HvyPlugin, HvyPluginAttachmentsApi, HvyPluginContext, HvyPluginFactory, HvyPluginInstance, HvyPluginPdfStaticRenderContext } from '../types';
+import type { HvyPlugin, HvyPluginContext, HvyPluginFactory, HvyPluginInstance, HvyPluginPdfStaticRenderContext } from '../types';
 import canvasDocumentation from './about-canvas.txt?raw';
+import { attachCanvasClipboardAndImageIo } from './canvas-clipboard-io';
+import {
+  CANVAS_DRAWING_MEDIA_TYPE,
+  canvasPluginAttachments,
+  claimCanvasUiState,
+  isCanvasViewerDrawingDisabled,
+  readCanvasConfig,
+  readCanvasDrawingAttachment,
+} from './canvas-config';
+import {
+  createCanvasExpandedController,
+  openCanvasLayerSettingsDialog,
+  openCanvasSettingsDialog,
+} from './canvas-dialogs';
 import {
   CANVAS_DEFAULT_FONT,
   CANVAS_MAX_ERASER_WIDTH,
+  canvasTextAlign,
   cloneDrawing,
   createCanvasDrawingName,
   createCanvasLayer,
   findCanvasLayer,
-  getCanvasDrawingAttachmentId,
   finiteNumber,
+  getCanvasDrawingAttachmentId,
   normalizeCanvasDrawing,
   normalizeCanvasItem,
-  normalizeLayerFilter,
   normalizePoint,
-  parseCanvasDrawing,
   serializeCanvasDrawing,
   withCanvasLayerItems,
+  withCanvasTextAlign,
   type CanvasDrawing,
   type CanvasItem,
   type CanvasLayer,
-  type CanvasLayerFilter,
   type CanvasPoint,
   type CanvasTextAlign,
   type CanvasTextItem,
-  canvasTextAlign,
-  withCanvasTextAlign,
 } from './canvas-drawing-format';
 import { eraseCanvasDrawing } from './canvas-erase';
 import { openCanvasExportModal } from './canvas-export';
-import { createCanvasHistoryData, restoreCanvasHistory } from './canvas-history';
-import { renderCanvasLayersPanel } from './canvas-layers-panel';
-import { measureCanvasTextWidth, paintArtboardBackground, paintCanvasDrawing, paintCanvasLayerItems, paintCanvasOverlay, renderCanvasDrawingPngBytes, type CanvasHandleMode } from './canvas-paint';
-import { realignText } from './canvas-shapes';
 import { NO_GUIDE_LINES } from './canvas-guides';
+import { createCanvasHistoryData, restoreCanvasHistory } from './canvas-history';
+import { createCanvasImageCache, loadCanvasImagesForExport } from './canvas-images';
+import { renderCanvasLayersPanel } from './canvas-layers-panel';
+import {
+  measureCanvasTextWidth,
+  paintArtboardBackground,
+  paintCanvasDrawing,
+  paintCanvasLayerItems,
+  paintCanvasOverlay,
+  renderCanvasDrawingPngBytes,
+  type CanvasHandleMode,
+} from './canvas-paint';
 import { attachCanvasPointer, type CanvasOverlayState } from './canvas-pointer';
-import { isSelectableItem, selectionFrame, type CanvasSelectableItem } from './canvas-selection';
-import { canvasModalColorField, canvasModalNumberField, canvasModalPercentField, canvasModalToggleField, openCanvasModal, type CanvasModalHandle } from './canvas-modal';
 import { withItemRotation } from './canvas-rotation';
+import { isSelectableItem, selectionFrame, type CanvasSelectableItem } from './canvas-selection';
+import { realignText } from './canvas-shapes';
 import { createCanvasTextEditor } from './canvas-text-editor';
-import { attachCanvasViewport, clampView, initialView, fitView, logicalToView, viewToLogical, type CanvasView } from './canvas-viewport';
 import { runsToTextFields, textItemRuns } from './canvas-text-runs';
-import { renderCanvasToolbar, type CanvasLineStyle, type CanvasSelectionStylePatch, type CanvasTool, type CanvasToolbarHandles } from './canvas-toolbar';
+import {
+  renderCanvasToolbar,
+  type CanvasLineStyle,
+  type CanvasSelectionStylePatch,
+  type CanvasTool,
+  type CanvasToolbarHandles,
+} from './canvas-toolbar';
+import {
+  attachCanvasViewport,
+  clampView,
+  fitView,
+  initialView,
+  logicalToView,
+  viewToLogical,
+  type CanvasView,
+} from './canvas-viewport';
 import './canvas.css';
+
+export { isCanvasViewerDrawingDisabled, readCanvasConfig };
 
 // Script-facing API. Script changes are saved but are not undo steps.
 export interface HvyCanvasApi {
@@ -74,78 +108,9 @@ declare global {
   }
 }
 
-interface CanvasConfig {
-  width: number;
-  height: number;
-  viewerDrawing: boolean;
-  strokeColor: string;
-  strokeWidth: number;
-  // Name of the drawing attachment; empty until the canvas first saves.
-  drawing: string;
-  // Editor grid spacing in logical units; 0 hides the grid.
-  gridSize: number;
-}
-
-const CANVAS_DRAWING_MEDIA_TYPE = 'application/vnd.hvy.canvas+json';
 // Static PDF output rasterizes logical canvas units at this multiple so print
 // output stays sharp when the image is fit to the page width.
 const CANVAS_STATIC_PDF_SCALE = 3;
-
-// PDF documents are viewed as their exported PDF, so their canvases are never
-// drawable outside the editor (spec §7.13).
-export function isCanvasViewerDrawingDisabled(document: Pick<VisualDocument, 'extension'>): boolean {
-  return isPdfDocument(document);
-}
-
-export function readCanvasConfig(raw: Record<string, unknown>): CanvasConfig {
-  return {
-    width: Math.round(finiteNumber(raw.width, 800, 100, 4096)),
-    height: Math.round(finiteNumber(raw.height, 450, 100, 4096)),
-    viewerDrawing: raw.viewerDrawing === true,
-    strokeColor: typeof raw.strokeColor === 'string' ? raw.strokeColor.trim() : '',
-    strokeWidth: finiteNumber(raw.strokeWidth, 4, 1, 64),
-    drawing: typeof raw.drawing === 'string' ? raw.drawing.trim() : '',
-    gridSize: Math.round(finiteNumber(raw.gridSize, 20, 0, 400)),
-  };
-}
-
-// A canvas without a drawing name has nothing stored yet.
-function readCanvasDrawingAttachment(attachments: HvyPluginAttachmentsApi, drawingName: string): CanvasDrawing {
-  const bytes = drawingName ? attachments.get(getCanvasDrawingAttachmentId(drawingName))?.bytes : null;
-  return parseCanvasDrawing(new TextDecoder().decode(bytes ?? new Uint8Array()));
-}
-
-// Per-canvas UI state (tool, styles, view, layer choices) kept across plugin
-// remounts, so re-rendering the block (for example when it is activated) does
-// not reset what the author was doing. Keyed by the editor's mount root (stable
-// across re-renders), then by canvas. Saved on every change, because a
-// re-render builds the new instance before the old one unmounts.
-interface CanvasUiState {
-  tool: CanvasTool;
-  fillColor: string | null;
-  lastFillColor: string;
-  lineStyle: CanvasLineStyle;
-  textSize: number;
-  textAlign: CanvasTextAlign;
-  view: CanvasView;
-  viewAutomatic: boolean;
-  activeLayerId: string;
-  selectedLayerIds: string[];
-  expanded: boolean;
-}
-const canvasUiStates = new WeakMap<object, Map<string, CanvasUiState>>();
-// The newest instance per canvas owns its saved state: an older instance still
-// tearing down after a re-render must not overwrite it.
-const canvasUiStateOwners = new WeakMap<object, Map<string, symbol>>();
-
-function canvasUiStateStore(mountRoot: object): Map<string, CanvasUiState> {
-  let store = canvasUiStates.get(mountRoot);
-  if (!store) {
-    store = new Map();
-    canvasUiStates.set(mountRoot, store);
-  }
-  return store;
-}
 
 function themeValue(root: HTMLElement, name: string, fallback: string): string {
   return getComputedStyle(root).getPropertyValue(name).trim() || fallback;
@@ -190,12 +155,12 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
   const textEditor = createCanvasTextEditor(canvasFrame);
 
   let drawing = readCanvasDrawingAttachment(ctx.attachments, drawingName());
-  const uiStateKey = ctx.block.schema.id || readCanvasConfig(ctx.block.schema.pluginConfig).drawing || ctx.block.id;
-  const savedUiState = canvasUiStateStore(ctx.hostRoot).get(uiStateKey);
-  const uiStateOwner = Symbol(uiStateKey);
-  if (!canvasUiStateOwners.has(ctx.hostRoot)) canvasUiStateOwners.set(ctx.hostRoot, new Map());
-  canvasUiStateOwners.get(ctx.hostRoot)!.set(uiStateKey, uiStateOwner);
-  let activeLayerId = savedUiState && findCanvasLayer(drawing, savedUiState.activeLayerId) ? savedUiState.activeLayerId : drawing.layers[drawing.layers.length - 1]!.id;
+  const uiStateKey = readCanvasConfig(ctx.block.schema.pluginConfig).drawing || ctx.block.id;
+  const uiState = claimCanvasUiState(ctx.hostRoot, uiStateKey);
+  const savedUiState = uiState.saved;
+  let activeLayerId = savedUiState && findCanvasLayer(drawing, savedUiState.activeLayerId)
+    ? savedUiState.activeLayerId
+    : drawing.layers[drawing.layers.length - 1]!.id;
   // The editor starts on the hand tool, so a stray click or drag pans instead of drawing.
   let activeTool: CanvasTool = savedUiState?.tool ?? 'hand';
   let fillColor: string | null = savedUiState?.fillColor ?? null;
@@ -214,7 +179,10 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
   let overlayState: CanvasOverlayState = { snapPoint: null, guides: NO_GUIDE_LINES, marquee: null, hoverId: null };
   let toolbarHandles: CanvasToolbarHandles = { fontSize: null, textAlign: null };
   let toolbarStale = false;
-  // Replaced once the pointer module exists.
+  // True while a pointer is pressed inside the toolbar: deferring rebuilds
+  // keeps the clicked button alive so its `click` event fires (e.g. when
+  // closing the text editor on pointerdown).
+  let toolbarPointerDown = false;
   let gestureInProgress = () => false;
   let editingTextId: string | null = null;
   let resizeObserver: ResizeObserver | null = null;
@@ -236,10 +204,16 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
   const layerInverts = (layerId: string) => findCanvasLayer(drawing, layerId)?.filter?.invert === true;
   const layerIdOfItem = (itemId: string) => drawing.layers.find((layer) => layer.items.some((item) => item.kind !== 'fill' && item.id === itemId))?.id ?? activeLayer().id;
   const toStoredColor = (color: string, layerId: string) => (layerInverts(layerId) ? invertCssColor(color) : color);
+  const mapItemColorsForLayer = (item: CanvasSelectableItem, layerId: string): CanvasSelectableItem => (
+    item.kind === 'image'
+      ? item
+      : item.kind === 'shape' && item.fillColor
+        ? { ...item, color: toStoredColor(item.color, layerId), fillColor: toStoredColor(item.fillColor, layerId) }
+        : { ...item, color: toStoredColor(item.color, layerId) }
+  );
   const drawColor = () => toStoredColor(currentColor(), activeLayer().id);
   const drawFillColor = () => (fillColor ? toStoredColor(fillColor, activeLayer().id) : null);
   const unitsPerPixel = () => 1 / view.zoom;
-  // Selected items in drawing order, limited to the selected layers.
   const selectedItems = (): CanvasSelectableItem[] => {
     if (selectedIds.length === 0) return [];
     const wanted = new Set(selectedIds);
@@ -258,25 +232,46 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
   const newItemId = (prefix: string) => `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 
   // The committed drawing is painted once into this offscreen canvas and
-  // reused until the drawing, the view, the pixel size, or the hidden item
-  // changes, so a pointer move only composites it under the in-progress preview.
+  // reused until the drawing, view, pixel size, or hidden item changes.
   const baseLayer = document.createElement('canvas');
   let baseLayerKey: { drawing: CanvasDrawing; view: CanvasView; width: number; height: number; hiddenItemId: string | null; colors: typeof overlayColors } | null = null;
-  // Read when the controls rebuild (theme changes refresh the plugin) rather
-  // than on every pointer move.
+  const imageCache = createCanvasImageCache(ctx.attachments, () => {
+    baseLayerKey = null;
+    redraw();
+  });
   let overlayColors = { accent: '#2563eb', surface: '#ffffff', grid: '#d4d4d8' };
 
-  // Editor: a zoomable, pannable window onto the artboard. Viewer: the
-  // artboard scaled to the block width.
   let view: CanvasView = savedUiState?.view ?? { zoom: 1, panX: 0, panY: 0 };
-  // While true, the view follows the window size (100% if the artboard fits,
-  // else fit); any zoom or pan by the user turns it off.
   let viewAutomatic = savedUiState?.viewAutomatic ?? true;
   let viewWindow = { width: 0, height: 0 };
-  // A layer filter being adjusted in the layer settings dialog: painted in
-  // place of the drawing until the change is committed or abandoned.
   let filterPreview: CanvasDrawing | null = null;
   let viewArtboard = { width: 0, height: 0 };
+
+  const expanded = createCanvasExpandedController({
+    root,
+    canvas,
+    onStateChange: () => {
+      rebuildControls();
+      viewport.refreshControls();
+      redraw();
+    },
+  });
+
+  const saveUiState = () => {
+    uiState.save({
+      tool: activeTool,
+      fillColor,
+      lastFillColor,
+      lineStyle,
+      textSize,
+      textAlign,
+      view,
+      viewAutomatic,
+      activeLayerId,
+      selectedLayerIds: [...selectedLayerIds],
+      expanded: expanded.isExpanded(),
+    });
+  };
 
   const paintBaseLayer = (transform: DOMMatrix, width: number, height: number, editorBackground: boolean) => {
     const painted = filterPreview ?? drawing;
@@ -300,18 +295,16 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     baseContext.rect(0, 0, width, height);
     baseContext.clip();
     if (editorBackground) paintArtboardBackground(baseContext, width, height, config().gridSize, overlayColors, 1 / view.zoom);
-    paintCanvasDrawing(baseContext, painted, width, height, editingTextId, !editorBackground);
+    paintCanvasDrawing(baseContext, painted, width, height, editingTextId, !editorBackground, imageCache.resolve);
     baseContext.restore();
     baseLayerKey = { drawing: painted, view, width: canvas.width, height: canvas.height, hiddenItemId: editingTextId, colors: overlayColors };
   };
 
   const layoutWindow = () => {
     const { width, height } = config();
-    // The window is as tall as the artboard at 100%, capped at 70% of the
-    // screen; expanded, it fills the panel.
     if (isEditorView()) {
       canvasFrame.classList.add('is-viewport');
-      canvas.style.height = expandedView ? '100%' : `min(${height}px, 70vh)`;
+      canvas.style.height = expanded.isExpanded() ? '100%' : `min(${height}px, 70vh)`;
       canvas.style.aspectRatio = '';
     } else {
       canvasFrame.classList.remove('is-viewport');
@@ -341,8 +334,6 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     }
     viewArtboard = { width, height };
     if (cssWidth !== viewWindow.width || cssHeight !== viewWindow.height) {
-      // A view the author set keeps its center when the window resizes (for
-      // example expanding or collapsing), instead of its top-left corner.
       if (isEditorView() && !viewAutomatic && viewWindow.width > 0) {
         view = {
           zoom: view.zoom,
@@ -369,7 +360,7 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.drawImage(baseLayer, 0, 0);
     context.setTransform(transform);
-    if (preview) paintCanvasLayerItems(context, [preview], activeLayer().filter, width, height);
+    if (preview) paintCanvasLayerItems(context, [preview], activeLayer().filter, width, height, imageCache.resolve);
     const selection = editingTextId ? [] : selectedItems();
     const single = selection.length === 1 ? selection[0]! : null;
     const selectedLine = handleMode === 'resize' && single?.kind === 'shape' && single.shape === 'line' ? single : null;
@@ -388,7 +379,6 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
       canvasWidth: width,
       canvasHeight: height,
     });
-    // Listeners draw in logical canvas units: the context keeps the view transform.
     root.dispatchEvent(new CustomEvent('hvy:canvas:render', {
       bubbles: true,
       detail: { api, context, width, height },
@@ -397,8 +387,6 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
 
   const persist = () => {
     const name = drawingName();
-    // The attachment is written before the name is saved: saving the name
-    // refreshes this instance, which must find the drawing already stored.
     ctx.attachments.set(getCanvasDrawingAttachmentId(name), drawingAttachmentMeta(), new TextEncoder().encode(serializeCanvasDrawing(drawing)));
     if (!config().drawing) ctx.setConfig({ drawing: name });
     root.dispatchEvent(new CustomEvent('hvy:canvas:change', {
@@ -407,8 +395,6 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     }));
   };
 
-  // Whiteboard actions become app undo steps. `before` is the drawing as it was
-  // before the action; the current drawing is the result.
   const commit = (label: string, before: CanvasDrawing) => {
     const data = createCanvasHistoryData(getCanvasDrawingAttachmentId(drawingName()), drawingAttachmentMeta(), before, drawing);
     if (data) ctx.history.record({ label, data, apply: persist });
@@ -429,16 +415,15 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     redraw();
   };
 
-  // Applies one style change to every selected item it fits, as one undo step.
   const styleSelected = (patch: CanvasSelectionStylePatch) => {
     const selection = selectedItems();
     if (selection.length === 0) return;
     if (patch.fillColor) lastFillColor = patch.fillColor;
     const restyled = new Map(selection.map((item): [string, CanvasItem] => {
+      if (item.kind === 'image') return [item.id, item];
       const layerId = layerIdOfItem(item.id);
       const storedColor = patch.color ? toStoredColor(patch.color, layerId) : undefined;
       if (item.kind === 'text') {
-        // A size set on the whole item replaces any per-character sizes.
         const { sizes, ...rest } = item;
         const restyledText: CanvasTextItem = { ...rest, ...(storedColor ? { color: storedColor } : {}), ...(patch.size ? { size: patch.size } : sizes ? { sizes } : {}) };
         return [item.id, patch.align ? realignText(restyledText, patch.align, measureCanvasTextWidth(restyledText)) : restyledText];
@@ -449,7 +434,6 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
         else if (patch.fillColor) next.fillColor = toStoredColor(patch.fillColor, layerId);
       }
       if (next.kind === 'shape' && next.shape === 'line') {
-        // null removes the end marker.
         for (const end of ['startHead', 'endHead'] as const) {
           const value = patch[end];
           if (value === null) delete next[end];
@@ -469,9 +453,6 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     commit('Restyle', before);
   };
 
-  // Layer rows: a click makes a layer the draw layer (and the only selected
-  // layer if it was not selected); Shift-click adds an unselected layer, or
-  // isolates a selected one.
   const selectLayer = (layerId: string, additive: boolean) => {
     textEditor.close();
     const wasSelected = selectionLayerIds().has(layerId);
@@ -481,7 +462,6 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
       activeLayerId = layerId;
       if (!wasSelected || additive) selectedLayerIds = new Set([layerId]);
     }
-    // Items on layers that are no longer selected leave the item selection.
     select(selectedItems().map((item) => item.id));
   };
 
@@ -491,11 +471,9 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     commit(label, before);
   };
 
-  // New text takes `rotation`, for example from the rotated box it is centered in.
   const editText = (existing: CanvasTextItem | null, at: CanvasPoint, rotation: number) => {
     const scale = view.zoom;
     const baseSize = existing?.size ?? textSize;
-    // New text stores the layer's draw color; the editor shows the on-screen color.
     const color = drawColor();
     const displayColor = existing ? toStoredColor(existing.color, layerIdOfItem(existing.id)) : currentColor();
     const font = existing?.font ?? (getComputedStyle(root).fontFamily || CANVAS_DEFAULT_FONT);
@@ -510,6 +488,8 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
       align: existing ? canvasTextAlign(existing) : textAlign,
       scale,
       rotation: existing?.rotation ?? rotation,
+      keepAnchorOnAlign: existing === null,
+      boxWidth: existing?.width,
       color: displayColor,
       font,
       onSelectionSize: (size) => toolbarHandles.fontSize?.setValue(size),
@@ -517,7 +497,6 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
         editingTextId = null;
         const before = cloneDrawing(drawing);
         const fields = runs.length > 0 ? runsToTextFields(runs) : null;
-        // Realigning while editing slides the anchor on screen; the same slide in logical units.
         const placed = { x: at.x + (anchor.x - openedAnchor.x) / scale, y: at.y + (anchor.y - openedAnchor.y) / scale };
         const withFields = (item: CanvasTextItem): CanvasTextItem => {
           const { sizes: _previous, ...rest } = item;
@@ -544,139 +523,29 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     });
   };
 
-  // Per-layer filter dialog: invert, a color multiply, and opacity. Every change
-  // is one undo step.
-  const openLayerSettings = (layerId: string, invoker: HTMLElement) => {
-    const layer = findCanvasLayer(drawing, layerId);
-    if (!layer) return;
-    const withFilter = (update: (filter: CanvasLayerFilter) => CanvasLayerFilter) => (layers: CanvasLayer[]) => layers.map((candidate) => {
-      if (candidate.id !== layerId) return candidate;
-      const { filter: previous, ...rest } = candidate;
-      const next = normalizeLayerFilter(update(previous ?? {}));
-      return next ? { ...rest, filter: next } : rest;
-    });
-    const setFilter = (update: (filter: CanvasLayerFilter) => CanvasLayerFilter) => {
-      filterPreview = null;
-      editLayers('Layer filter', withFilter(update));
-    };
-    const previewFilter = (update: (filter: CanvasLayerFilter) => CanvasLayerFilter) => {
-      filterPreview = { ...drawing, layers: withFilter(update)(drawing.layers) };
-      redraw();
-    };
-    const withColor = (value: string) => (filter: CanvasLayerFilter): CanvasLayerFilter => ({
-      ...filter,
-      multiply: { ...multiply(), r: parseInt(value.slice(1, 3), 16), g: parseInt(value.slice(3, 5), 16), b: parseInt(value.slice(5, 7), 16) },
-    });
-    const withOpacity = (percent: number) => (filter: CanvasLayerFilter): CanvasLayerFilter => ({ ...filter, multiply: { ...multiply(), a: percent / 100 } });
-    const multiply = () => findCanvasLayer(drawing, layerId)?.filter?.multiply ?? { r: 255, g: 255, b: 255, a: 1 };
-    const hex = (value: number) => value.toString(16).padStart(2, '0');
-    const current = layer.filter;
-    const color = current?.multiply ? `#${hex(current.multiply.r)}${hex(current.multiply.g)}${hex(current.multiply.b)}` : '#ffffff';
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'ghost hvy-canvas-modal-reset';
-    remove.textContent = 'Remove filter';
-    remove.addEventListener('click', () => {
-      setFilter(() => ({}));
-      openLayerSettings(layerId, invoker);
-    });
-    openCanvasModal({
-      title: `${layer.name} settings`,
-      invoker,
-      body: [
-        canvasModalToggleField('Invert colors', current?.invert === true, (invert) => setFilter((filter) => ({ ...filter, invert }))),
-        canvasModalColorField('Color filter (multiply)', color, (value) => setFilter(withColor(value)), (value) => previewFilter(withColor(value))),
-        canvasModalPercentField('Opacity', (current?.multiply?.a ?? 1) * 100, (percent) => setFilter(withOpacity(percent)), (percent) => previewFilter(withOpacity(percent))),
-        remove,
-      ],
-      onClose: () => {
-        if (!filterPreview) return;
-        filterPreview = null;
-        redraw();
-      },
-    });
-  };
-
-  const saveUiState = () => {
-    if (canvasUiStateOwners.get(ctx.hostRoot)?.get(uiStateKey) !== uiStateOwner) return;
-    canvasUiStateStore(ctx.hostRoot).set(uiStateKey, {
-      tool: activeTool,
-      fillColor,
-      lastFillColor,
-      lineStyle,
-      textSize,
-      textAlign,
-      view,
-      viewAutomatic,
-      activeLayerId,
-      selectedLayerIds: [...selectedLayerIds],
-      expanded: expandedView !== null,
-    });
-  };
-
-  // Expanded view: the same canvas element moves into a large panel over the
-  // editor (inside the preview frame), keeping its tool, selection, and view. A
-  // placeholder holds its space in the page so nothing below shifts.
-  let expandedView: { handle: CanvasModalHandle; placeholder: HTMLElement } | null = null;
-  const expand = () => {
-    if (expandedView || !root.isConnected) return;
-    const placeholder = document.createElement('div');
-    placeholder.className = 'hvy-canvas-expanded-placeholder';
-    placeholder.style.height = `${root.offsetHeight}px`;
-    placeholder.textContent = 'Editing in the expanded canvas view.';
-    root.replaceWith(placeholder);
-    root.classList.add('is-expanded');
-    const handle = openCanvasModal({
-      title: 'Canvas',
-      invoker: placeholder,
-      body: [root],
-      kind: 'expanded',
-      panelClassName: 'hvy-canvas-expanded-panel',
-      closeLabel: 'Collapse',
-      // Escape belongs to the canvas (deselect, close the text editor), and
-      // drawing near the edge must not close the view.
-      closeOnEscape: false,
-      closeOnOverlay: false,
-      initialFocus: canvas,
-      onClose: collapse,
-    });
-    expandedView = { handle, placeholder };
-    rebuildControls();
-    viewport.refreshControls();
-    redraw();
-  };
-  // Opens the expanded view once the host has attached this instance's element.
-  const reopenExpandedWhenAttached = () => {
-    let attempts = 0;
-    const reopen = () => {
-      if (root.isConnected) expand();
-      else if (attempts++ < 10) requestAnimationFrame(reopen);
-    };
-    reopen();
-  };
-
-  // A full editor render rebuilds the shell (removing the expanded panel) and
-  // puts this same element back in the block. If the canvas still believes it
-  // is expanded but is no longer in its panel, it reopens from where it is.
-  const restoreExpandedAfterHostRender = () => {
-    if (!expandedView || root.closest('.hvy-canvas-expanded-panel')) return;
-    const stale = expandedView;
-    expandedView = null;
-    root.classList.remove('is-expanded');
-    stale.handle.dismiss();
-    reopenExpandedWhenAttached();
-  };
-
-  function collapse() {
-    if (!expandedView) return;
-    const { placeholder } = expandedView;
-    expandedView = null;
-    root.classList.remove('is-expanded');
-    if (placeholder.isConnected) placeholder.replaceWith(root);
-    rebuildControls();
-    viewport.refreshControls();
-    redraw();
-  }
+  const clipboardIo = attachCanvasClipboardAndImageIo({
+    root,
+    canvasFrame,
+    canvas,
+    attachments: ctx.attachments,
+    isDrawingAllowed,
+    canDrawOnActiveLayer,
+    getConfig: config,
+    setConfig: (patch) => ctx.setConfig(patch),
+    getDrawing: () => drawing,
+    activeLayer,
+    selectedItems,
+    layerIdOfItem,
+    mapItemColorsForLayer,
+    newItemId,
+    showDrawing,
+    commit,
+    select,
+    activateSelectAndResetView: (width, height) => {
+      activeTool = 'select';
+      setView(initialView(width, height, viewWindow.width || width, viewWindow.height || height), true);
+    },
+  });
 
   const rebuildControls = () => {
     saveUiState();
@@ -702,13 +571,9 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     toolbar.hidden = false;
     layersPanel.hidden = false;
     const { viewerDrawing, strokeWidth } = config();
-    // A field being typed in (or stepped with its arrows) keeps its element:
-    // rebuilding would drop focus after the first change. During a drag the
-    // rebuild waits for pointer-up, so a re-wrapping toolbar can't move the
-    // canvas under the pointer.
     const focused = document.activeElement;
     const editingToolbarField = focused instanceof HTMLInputElement && toolbar.contains(focused);
-    toolbarStale = gestureInProgress();
+    toolbarStale = gestureInProgress() || toolbarPointerDown;
     if (!editingToolbarField && !toolbarStale) toolbarHandles = renderCanvasToolbar(toolbar, {
       viewerDrawing,
       viewerDrawingDisabled,
@@ -720,32 +585,17 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
       lineStyle,
       textSize,
       textAlign,
-      // Selected items in their on-screen colors, matching the picker.
-      selection: selectedItems().map((item) => {
-        const layerId = layerIdOfItem(item.id);
-        return item.kind === 'shape' && item.fillColor
-          ? { ...item, color: toStoredColor(item.color, layerId), fillColor: toStoredColor(item.fillColor, layerId) }
-          : { ...item, color: toStoredColor(item.color, layerId) };
-      }),
+      selection: selectedItems().map((item) => mapItemColorsForLayer(item, layerIdOfItem(item.id))),
     }, {
       setTool: (tool) => {
         textEditor.close();
         activeTool = tool;
-        // The Select tool keeps the current selection; drawing tools start fresh.
         select(tool === 'select' ? selectedIds : []);
       },
       setConfig: (patch) => ctx.setConfig(patch),
       openSettings: (invoker) => {
         const { width, height, gridSize } = config();
-        openCanvasModal({
-          title: 'Canvas settings',
-          invoker,
-          body: [
-            canvasModalNumberField('Width', width, 100, 4096, (next) => ctx.setConfig({ width: next }), 'Artboard width in pixels at 100% zoom.'),
-            canvasModalNumberField('Height', height, 100, 4096, (next) => ctx.setConfig({ height: next }), 'Artboard height in pixels at 100% zoom.'),
-            canvasModalNumberField('Grid size', gridSize, 0, 400, (next) => ctx.setConfig({ gridSize: next }), 'Grid spacing in pixels; 0 hides the grid. Editor only.'),
-          ],
-        });
+        openCanvasSettingsDialog({ width, height, gridSize, invoker, setConfig: (patch) => ctx.setConfig(patch) });
       },
       openExport: (invoker) => {
         const { width, height } = config();
@@ -753,10 +603,15 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
           invoker,
           drawingName: drawingName(),
           drawing: cloneDrawing(drawing),
+          attachments: ctx.attachments,
           width,
           height,
+          onSaveImageAttachment: (filename, bytes) => {
+            ctx.attachments.set(getImageAttachmentId(filename), { mediaType: 'image/png' }, bytes);
+          },
         });
       },
+      addImage: (invoker) => clipboardIo.triggerImagePicker(invoker),
       setFillColor: (next) => {
         fillColor = next;
         if (next) lastFillColor = next;
@@ -815,7 +670,16 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
         const rest = layers.filter((layer) => layer !== moving);
         return [...rest.slice(0, index), moving, ...rest.slice(index)];
       }),
-      openSettings: (layerId, invoker) => openLayerSettings(layerId, invoker),
+      openSettings: (layerId, invoker) => openCanvasLayerSettingsDialog({
+        layerId,
+        invoker,
+        getDrawing: () => drawing,
+        editLayers,
+        setFilterPreview: (next) => {
+          filterPreview = next;
+          redraw();
+        },
+      }),
       setVisible: (layerId, visible) => editLayers(visible ? 'Show layer' : 'Hide layer', (layers) => layers.map((layer) => (layer.id === layerId ? { ...layer, visible } : layer))),
       setLocked: (layerId, locked) => editLayers(locked ? 'Lock layer' : 'Unlock layer', (layers) => layers.map((layer) => (layer.id === layerId ? { ...layer, locked } : layer))),
       rename: (layerId, name) => editLayers('Rename layer', (layers) => layers.map((layer) => (layer.id === layerId ? { ...layer, name } : layer))),
@@ -831,7 +695,6 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
       refreshAfterExternalChange();
     },
     addItem(item, layerId) {
-      // Scripts may omit ids; brush strokes, shapes, and text need one to be selectable.
       const withId = item && typeof item === 'object' && item.kind !== 'fill' && !item.id ? { ...item, id: newItemId(item.kind) } : item;
       const normalized = normalizeCanvasItem(withId);
       const layer = findCanvasLayer(drawing, layerId ?? activeLayer().id);
@@ -916,12 +779,24 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
   });
 
   gestureInProgress = () => pointer.isInteracting();
-  // Registered after the pointer module, so this runs once its gesture has ended.
   for (const type of ['pointerup', 'pointercancel']) {
     canvas.addEventListener(type, () => {
       if (toolbarStale) rebuildControls();
     });
   }
+  const startToolbarPointer = (event: PointerEvent) => {
+    if (event.target instanceof Node && toolbar.contains(event.target)) toolbarPointerDown = true;
+  };
+  const endToolbarPointer = () => {
+    if (!toolbarPointerDown) return;
+    toolbarPointerDown = false;
+    window.setTimeout(() => {
+      if (!toolbarPointerDown && toolbarStale) rebuildControls();
+    }, 0);
+  };
+  window.addEventListener('pointerdown', startToolbarPointer, true);
+  window.addEventListener('pointerup', endToolbarPointer, true);
+  window.addEventListener('pointercancel', endToolbarPointer, true);
 
   const viewport = attachCanvasViewport({
     surface: canvas,
@@ -932,22 +807,19 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     fit: () => setView(fitView(config().width, config().height, viewWindow.width, viewWindow.height), false),
     cancelGesture: () => pointer.cancel(),
     isHandTool: () => currentTool() === 'hand',
-    isExpanded: () => expandedView !== null,
-    toggleExpanded: () => (expandedView ? expandedView.handle.dismiss() : expand()),
+    isExpanded: () => expanded.isExpanded(),
+    toggleExpanded: () => expanded.toggle(),
   });
 
   canvas.addEventListener('click', (event) => {
     if (isDrawingAllowed()) event.stopPropagation();
   });
-  // Clicks on the canvas's own controls belong to the plugin: letting them
-  // reach the editor would activate the block, re-render it, and reset the
-  // canvas's tool and selection mid-interaction. Clicks on empty toolbar or
-  // panel space still reach the editor, so the block can be activated there.
   for (const controls of [toolbar, layersPanel]) {
     controls.addEventListener('click', (event) => {
       if ((event.target as HTMLElement | null)?.closest('button, input, select, textarea, label, [role="option"]')) event.stopPropagation();
     });
   }
+
   const updateCursorPreview = (event: PointerEvent) => {
     const tool = currentTool();
     if (!canDrawOnActiveLayer() || (tool !== 'brush' && tool !== 'eraser')) {
@@ -970,8 +842,6 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     cursorPreview.hidden = true;
   });
 
-  // After the stored drawing changes underneath (undo/redo, scripts), keep the
-  // active layer and selection only if they still exist.
   const refreshAfterExternalChange = () => {
     if (!findCanvasLayer(drawing, activeLayerId)) activeLayerId = drawing.layers[drawing.layers.length - 1]!.id;
     selectedLayerIds = selectionLayerIds();
@@ -982,7 +852,7 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
   };
 
   const refresh = () => {
-    restoreExpandedAfterHostRender();
+    expanded.restoreAfterHostRender();
     const stored = readCanvasDrawingAttachment(ctx.attachments, drawingName());
     if (!pointer.isInteracting() && !textEditor.isOpen() && serializeCanvasDrawing(stored) !== serializeCanvasDrawing(drawing)) {
       drawing = stored;
@@ -996,18 +866,19 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
   queueMicrotask(() => {
     redraw();
     root.dispatchEvent(new CustomEvent('hvy:canvas:ready', { bubbles: true, detail: { api } }));
-    if (savedUiState?.expanded && isEditorView()) reopenExpandedWhenAttached();
+    if (savedUiState?.expanded && isEditorView()) expanded.reopenWhenAttached();
   });
 
   return {
     element: root,
     refresh,
     unmount() {
-      // Unmounting keeps the remembered expanded state, so a re-rendered block reopens expanded.
-      const open = expandedView;
-      expandedView = null;
-      open?.handle.dismiss();
+      expanded.unmount();
       textEditor.close();
+      imageCache.dispose();
+      window.removeEventListener('pointerdown', startToolbarPointer, true);
+      window.removeEventListener('pointerup', endToolbarPointer, true);
+      window.removeEventListener('pointercancel', endToolbarPointer, true);
       resizeObserver?.disconnect();
       delete root.hvyCanvas;
     },
@@ -1019,12 +890,17 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
 export async function renderCanvasStaticBlock(ctx: HvyPluginPdfStaticRenderContext): Promise<VisualBlock> {
   const config = readCanvasConfig(ctx.block.schema.pluginConfig);
   const drawing = readCanvasDrawingAttachment(ctx.attachments, config.drawing);
-  return writePluginStaticImageBlock(ctx, {
-    filenamePrefix: 'canvas',
-    bytes: await renderCanvasDrawingPngBytes(drawing, config.width, config.height, CANVAS_STATIC_PDF_SCALE),
-    mediaType: 'image/png',
-    imageAlt: ctx.block.text.trim() || 'Canvas drawing',
-  });
+  const loaded = await loadCanvasImagesForExport(drawing, ctx.attachments);
+  try {
+    return writePluginStaticImageBlock(ctx, {
+      filenamePrefix: 'canvas',
+      bytes: await renderCanvasDrawingPngBytes(drawing, config.width, config.height, CANVAS_STATIC_PDF_SCALE, loaded.resolve),
+      mediaType: 'image/png',
+      imageAlt: ctx.block.text.trim() || 'Canvas drawing',
+    });
+  } finally {
+    loaded.dispose();
+  }
 }
 
 export const canvasPluginFactory: HvyPluginFactory = build;
@@ -1033,7 +909,7 @@ export const canvasPlugin: HvyPlugin = {
   ...createBuiltInPluginMetadata(CANVAS_PLUGIN_ID),
   displayName: 'Canvas',
   documentation: { filename: 'about-canvas.txt', text: canvasDocumentation },
-  aiHint: 'Drawable canvas with layers, brush strokes, shapes, arrows, and text. Dimensions and viewerDrawing live in pluginConfig; vector drawing data lives in a tail attachment.',
+  aiHint: 'Drawable canvas with layers, brush strokes, shapes, arrows, images, and text. Dimensions and viewerDrawing live in pluginConfig; vector drawing data lives in a tail attachment.',
   aiHelp: `Use \`<!--hvy:plugin {"plugin":"${CANVAS_PLUGIN_ID}","pluginConfig":{"width":800,"height":450,"viewerDrawing":false,"drawing":"canvas-example"}}-->\` with a drawing name unique in the document. Keep the body as a short description; the client stores vector drawing data in the canvas:<drawing> attachment.`,
   visualDescription: {
     describe: () => 'Drawable canvas with vector data stored in its HVY tail attachment.',
@@ -1043,6 +919,7 @@ export const canvasPlugin: HvyPlugin = {
     undo: (ctx) => restoreCanvasHistory(ctx, 'undo'),
     redo: (ctx) => restoreCanvasHistory(ctx, 'redo'),
   },
+  attachments: canvasPluginAttachments,
   pdf: {
     renderStatic: renderCanvasStaticBlock,
   },

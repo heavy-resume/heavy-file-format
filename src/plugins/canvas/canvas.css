@@ -568,6 +568,12 @@
   cursor: text;
 }
 
+.hvy-document .hvy-canvas-text-editor.is-wrapped {
+  box-sizing: content-box;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
 /* Font size: number field joined to a chevron that opens common sizes. */
 .hvy-document .hvy-canvas-font-size-field {
   position: relative;
@@ -774,11 +780,45 @@
   font-variant-numeric: tabular-nums;
 }
 
-.hvy-document .hvy-canvas-export-download {
-  justify-self: start;
+.hvy-document .hvy-canvas-export-filename {
+  width: 100%;
+  min-height: 2.1rem;
+  border: 1px solid var(--hvy-border);
+  border-radius: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  color: var(--hvy-text);
+  background: var(--hvy-surface);
+}
+
+.hvy-document .hvy-canvas-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
   margin-top: 0.25rem;
+}
+
+.hvy-document .hvy-canvas-export-download {
   padding: 0.48rem 0.95rem;
   font-weight: 600;
+}
+
+.hvy-document .hvy-canvas-image-placement-summary {
+  margin: 0;
+  color: var(--hvy-text);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.hvy-document .hvy-canvas-image-resize-preview {
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--hvy-border);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--hvy-surface) 90%, var(--hvy-accent-1) 10%);
+  color: var(--hvy-text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Expanded view: a near full-frame panel that the canvas fills. */

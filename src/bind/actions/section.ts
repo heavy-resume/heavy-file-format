@@ -195,8 +195,8 @@ const pasteSection: ActionHandler = ({ actionButton }) => {
   }
   recordHistory('section-paste');
   installEditorClipboardComponentDefinitions(state.document);
-  installEditorClipboardAttachments(state.document);
   const prepared = prepareSectionForDocumentPasteWithResult(state.document, section);
+  installEditorClipboardAttachments(state.document, prepared.section);
   if (prepared.removedCount > 0) {
     showTransientNotice('Some components were altered for PHVY compatibility.');
   }
@@ -219,8 +219,8 @@ const pasteSectionAfter: ActionHandler = ({ sectionKey }) => {
   }
   recordHistory('section-paste');
   installEditorClipboardComponentDefinitions(state.document);
-  installEditorClipboardAttachments(state.document);
   const prepared = prepareSectionForDocumentPasteWithResult(state.document, section);
+  installEditorClipboardAttachments(state.document, prepared.section);
   if (prepared.removedCount > 0) {
     showTransientNotice('Some components were altered for PHVY compatibility.');
   }

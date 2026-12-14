@@ -82,11 +82,24 @@ export interface CanvasTextItem {
   sizes?: CanvasTextSizeRange[];
   color: string;
   font: string;
+  // Optional wrapping box width in logical units. Absent means unwrapped.
+  width?: number;
   // Degrees clockwise around `at`. Absent means 0.
   rotation?: number;
 }
 
-export type CanvasItem = CanvasBrushItem | CanvasFillItem | CanvasShapeItem | CanvasTextItem;
+export interface CanvasImageItem {
+  kind: 'image';
+  id: string;
+  // Attachment ID in the HVY tail store (canvas-image:<id>).
+  attachmentId: string;
+  from: CanvasPoint;
+  to: CanvasPoint;
+  // Degrees clockwise around the box center. Absent means 0.
+  rotation?: number;
+}
+
+export type CanvasItem = CanvasBrushItem | CanvasFillItem | CanvasShapeItem | CanvasTextItem | CanvasImageItem;
 
 // A color filter over one layer's pixels: `invert` flips colors, then
 // `multiply` scales red, green, and blue by r/255, g/255, b/255 and alpha by a.
@@ -117,6 +130,20 @@ export function createCanvasDrawingName(): string {
 
 export function getCanvasDrawingAttachmentId(drawingName: string): string {
   return `canvas:${drawingName}`;
+}
+
+export function createCanvasImageAttachmentId(): string {
+  return `canvas-image:${crypto.randomUUID().slice(0, 8)}`;
+}
+
+export function collectCanvasImageAttachmentIds(drawing: CanvasDrawing): string[] {
+  const ids = new Set<string>();
+  for (const layer of drawing.layers) {
+    for (const item of layer.items) {
+      if (item.kind === 'image' && item.attachmentId.trim()) ids.add(item.attachmentId.trim());
+    }
+  }
+  return [...ids];
 }
 
 export const CANVAS_MAX_ERASER_WIDTH = 512;
@@ -220,6 +247,7 @@ export function normalizeCanvasItem(value: unknown): CanvasItem | null {
     const at = normalizePoint(raw.at);
     if (!at || typeof raw.id !== 'string' || !raw.id || typeof raw.text !== 'string' || !raw.text.trim()) return null;
     const sizes = normalizeTextSizes(raw.sizes, raw.text.length);
+    const width = Number(raw.width);
     return {
       kind: 'text',
       id: raw.id,
@@ -230,6 +258,21 @@ export function normalizeCanvasItem(value: unknown): CanvasItem | null {
       color,
       font: typeof raw.font === 'string' && raw.font.trim() ? raw.font.trim() : CANVAS_DEFAULT_FONT,
       ...(raw.align === 'left' || raw.align === 'right' ? { align: raw.align } : {}),
+      ...(Number.isFinite(width) && width > 0 ? { width: Math.min(4096, Math.max(16, width)) } : {}),
+      ...optionalRotation(raw.rotation),
+    };
+  }
+  if (raw.kind === 'image') {
+    const from = normalizePoint(raw.from);
+    const to = normalizePoint(raw.to);
+    const attachmentId = typeof raw.attachmentId === 'string' && raw.attachmentId.trim() ? raw.attachmentId.trim() : '';
+    if (!from || !to || !attachmentId || typeof raw.id !== 'string' || !raw.id) return null;
+    return {
+      kind: 'image',
+      id: raw.id,
+      attachmentId,
+      from,
+      to,
       ...optionalRotation(raw.rotation),
     };
   }

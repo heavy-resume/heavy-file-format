@@ -27,6 +27,8 @@ export interface CanvasConfig {
   drawing: string;
   // Editor grid spacing in logical units; 0 hides the grid.
   gridSize: number;
+  // Whether the toolbar shows the Download image button. Defaults to true.
+  allowDownload: boolean;
 }
 
 export const CANVAS_DRAWING_MEDIA_TYPE = 'application/vnd.hvy.canvas+json';
@@ -46,6 +48,7 @@ export function readCanvasConfig(raw: Record<string, unknown>): CanvasConfig {
     strokeWidth: finiteNumber(raw.strokeWidth, 4, 1, 64),
     drawing: typeof raw.drawing === 'string' ? raw.drawing.trim() : '',
     gridSize: Math.round(finiteNumber(raw.gridSize, 20, 0, 400)),
+    allowDownload: raw.allowDownload !== false,
   };
 }
 

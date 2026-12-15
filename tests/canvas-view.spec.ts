@@ -474,3 +474,17 @@ test('adding an image offers Fit to canvas or Resize canvas with before/after di
   expect(updatedConfig).toMatchObject({ width: 600, height: 300 });
 });
 
+test('allowDownload setting toggles the Download image button in the toolbar', async ({ page }) => {
+  test.setTimeout(5_000);
+  await mountCanvasEditor(page);
+  const toolbar = page.locator('.hvy-canvas-toolbar');
+  await expect(toolbar.getByRole('button', { name: 'Download image' })).toBeVisible();
+
+  await toolbar.getByRole('button', { name: 'Canvas settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Canvas settings' });
+  await dialog.getByLabel('Allow download').click({ force: true });
+  await page.keyboard.press('Escape');
+
+  await expect(toolbar.getByRole('button', { name: 'Download image' })).toHaveCount(0);
+});
+

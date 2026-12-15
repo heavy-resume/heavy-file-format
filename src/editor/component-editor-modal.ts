@@ -1,5 +1,6 @@
 import { getActiveStateRuntime, runWithStateRuntime, state, type StateRuntime } from '../state';
 import { scrollPendingEditorActivation } from '../scroll';
+import { bindLazyImageHydration } from './components/image/image';
 
 interface EditorModalContext {
   sectionKey: string;
@@ -139,7 +140,9 @@ function syncController(app: HTMLElement, controller: ComponentEditorModalContro
     }
     return;
   }
-  controller.contexts = controller.contexts.filter((context) => openEditorIds.has(contextKey(context)));
+  controller.contexts = controller.contexts.filter((context) => (
+    openEditorIds.has(contextKey(context)) || Boolean(findGate(app, context))
+  ));
   const currentContext = controller.contexts.at(-1);
   const currentGate = currentContext ? findGate(app, currentContext) : null;
   if (!currentContext || !currentGate) {
@@ -213,6 +216,8 @@ function openGate(app: HTMLElement, controller: ComponentEditorModalController, 
   if (!gate) {
     return;
   }
+  controller.completionContextKey = null;
+  controller.completionContext = null;
   const context = contextFromGate(gate);
   const existingIndex = controller.contexts.findIndex((candidate) => sameContext(candidate, context));
   if (existingIndex >= 0) {
@@ -280,6 +285,7 @@ function portalGate(
     ?.style.setProperty('--hvy-component-editor-preferred-width', gate.style.getPropertyValue('--hvy-component-editor-preferred-width'));
   layer.append(content);
   body.append(layer);
+  bindLazyImageHydration(layer);
   controller.layers.push({
     ...context,
     gate,

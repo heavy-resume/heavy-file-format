@@ -419,3 +419,105 @@ hvy_version: 0.1
   await expect(modal.locator('.editor-block[data-active-editor-block="true"]')).toHaveCount(0);
   await expect(modal.locator('.editor-block-passive', { hasText: 'Initial text' })).toBeVisible();
 });
+
+test('expected result: editing a grid image in the pop-out modal keeps it hydrated and applies fit-width, fit-height, and alignment', async ({ page }) => {
+  test.setTimeout(5_000);
+  page.setDefaultTimeout(1_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Raw', exact: true }).click();
+  await page.locator('#rawEditor').fill(`---
+hvy_version: 0.1
+---
+
+<!--hvy: {"id":"fake-image-grid-section"}-->
+#! Fake Image Grid
+
+ <!--hvy:grid {"id":"fake-image-grid","gridColumns":3,"gridStackWidth":"never"}-->
+  <!--hvy:grid:0 {"id":"fake-image-cell"}-->
+   <!--hvy:image {"id":"fake-grid-image","imageFile":"fake-stamp.svg","imageAlt":"Fake stamp"}-->
+
+  <!--hvy:grid:1 {"id":"fake-second-cell"}-->
+   <!--hvy:text {}-->
+    Second
+
+  <!--hvy:grid:2 {"id":"fake-third-cell"}-->
+   <!--hvy:text {}-->
+    Third
+`);
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.getByRole('button', { name: 'Basic', exact: true }).click();
+  await page.evaluate(async () => {
+    const [{ state, getRefreshEditorSection }, { setImageAttachment }] = await Promise.all([
+      import('/src/state.ts'),
+      import('/src/attachments.ts'),
+    ]);
+    setImageAttachment(
+      state.document,
+      'fake-stamp.svg',
+      'image/svg+xml',
+      new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" fill="#10b981"/></svg>')
+    );
+    const section = state.document.sections[0];
+    if (!section) throw new Error('Expected test section.');
+    getRefreshEditorSection()(section.key);
+  });
+
+  await page.locator('.editor-block-passive', { has: page.locator('img[alt="Fake stamp"]') }).last().click();
+  await page.getByRole('button', { name: 'Edit image' }).click();
+  const modal = page.getByRole('dialog', { name: 'Edit image' });
+  await expect(modal).toBeVisible();
+
+  await modal.getByRole('button', { name: 'Fit Width', exact: true }).click();
+  const fitWidth = await modal.evaluate((panel) => {
+    const frame = panel.querySelector<HTMLElement>('.image-preview-frame');
+    const img = panel.querySelector<HTMLImageElement>('.image-block-img');
+    if (!frame || !img) return null;
+    return {
+      frameWidth: frame.getBoundingClientRect().width,
+      imgWidth: img.getBoundingClientRect().width,
+      naturalWidth: img.naturalWidth,
+      hasSrc: Boolean(img.getAttribute('src')),
+    };
+  });
+  expect(fitWidth).not.toBeNull();
+  expect(fitWidth!.hasSrc).toBe(true);
+  expect(fitWidth!.naturalWidth).toBe(120);
+  expect(fitWidth!.imgWidth).toBeGreaterThan(fitWidth!.frameWidth - 24);
+
+  await modal.getByRole('button', { name: 'Fit Height', exact: true }).click();
+  const fitHeight = await modal.evaluate((panel) => {
+    const frame = panel.querySelector<HTMLElement>('.image-preview-frame');
+    const img = panel.querySelector<HTMLImageElement>('.image-block-img');
+    if (!frame || !img) return null;
+    const frameRect = frame.getBoundingClientRect();
+    const imgRect = img.getBoundingClientRect();
+    return {
+      frameHeight: frameRect.height,
+      imgWidth: imgRect.width,
+      imgHeight: imgRect.height,
+      naturalWidth: img.naturalWidth,
+    };
+  });
+  expect(fitHeight).not.toBeNull();
+  expect(fitHeight!.naturalWidth).toBe(120);
+  expect(fitHeight!.imgHeight).toBeGreaterThan(200);
+  expect(fitHeight!.imgHeight).toBeLessThanOrEqual(fitHeight!.frameHeight);
+  expect(Math.abs((fitHeight!.imgWidth / fitHeight!.imgHeight) - 1.5)).toBeLessThan(0.05);
+
+  await modal.getByRole('button', { name: 'Left', exact: true }).click();
+  const leftX = await modal.locator('.image-block-img').evaluate((img) => img.getBoundingClientRect().left);
+  await modal.getByRole('button', { name: 'Right', exact: true }).click();
+  const rightX = await modal.locator('.image-block-img').evaluate((img) => img.getBoundingClientRect().left);
+  expect(rightX).toBeGreaterThan(leftX + 100);
+
+  // Full section refresh while modal is open must still re-hydrate the lazy image after re-portaling.
+  await page.evaluate(async () => {
+    const { state, getRefreshEditorSection } = await import('/src/state.ts');
+    getRefreshEditorSection()(state.document.sections[0]!.key);
+  });
+  await expect.poll(
+    () => modal.locator('.image-block-img').evaluate((img: HTMLImageElement) => img.naturalWidth),
+    { timeout: 1_000 }
+  ).toBe(120);
+});

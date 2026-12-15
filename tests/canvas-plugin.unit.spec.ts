@@ -46,7 +46,9 @@ describe('canvas drawing format', () => {
       strokeWidth: 1,
       drawing: '',
       gridSize: 20,
+      allowDownload: true,
     });
+    expect(readCanvasConfig({ allowDownload: false }).allowDownload).toBe(false);
   });
 
   test('round-trips every item kind across layers', () => {

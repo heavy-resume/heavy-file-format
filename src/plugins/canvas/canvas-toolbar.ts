@@ -46,6 +46,7 @@ export interface CanvasSelectionStylePatch {
 export interface CanvasToolbarModel {
   viewerDrawing: boolean;
   viewerDrawingDisabled: boolean;
+  allowDownload: boolean;
   color: string;
   // Active fill color for new rectangles and ellipses; null means unfilled.
   fillColor: string | null;
@@ -159,19 +160,22 @@ export function renderCanvasToolbar(toolbar: HTMLElement, model: CanvasToolbarMo
       selected ? actions.styleSelected(next) : actions.setLineStyle({ ...lineStyle, ...next })
     )));
   }
-  const download = makeActionButton('Download image', downloadIcon(), () => actions.openExport(download));
   const settings = makeActionButton('Canvas settings', settingsIcon(), () => actions.openSettings(settings));
   settings.classList.add('hvy-canvas-settings-button');
-  row.append(
+  const trailing: HTMLElement[] = [
     makeToggleControl(
       'Viewer drawing',
       !model.viewerDrawingDisabled && model.viewerDrawing,
       (viewerDrawing) => actions.setConfig({ viewerDrawing }),
       model.viewerDrawingDisabled ? 'PDF documents never allow drawing outside the editor.' : ''
     ),
-    download,
-    settings,
-  );
+  ];
+  if (model.allowDownload) {
+    const download = makeActionButton('Download image', downloadIcon(), () => actions.openExport(download));
+    trailing.push(download);
+  }
+  trailing.push(settings);
+  row.append(...trailing);
   return handles;
 }
 

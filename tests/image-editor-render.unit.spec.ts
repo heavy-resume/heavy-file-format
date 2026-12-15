@@ -196,11 +196,17 @@ describe('image editor render controls', () => {
     const largeButton = expectedResult.match(/<button(?:(?!<button)[\s\S])*data-image-preset="large"(?:(?!<button)[\s\S])*?>/)?.[0] ?? '';
     const mediumButton = expectedResult.match(/<button(?:(?!<button)[\s\S])*data-image-preset="medium"(?:(?!<button)[\s\S])*?>/)?.[0] ?? '';
     const smallButton = expectedResult.match(/<button(?:(?!<button)[\s\S])*data-image-preset="small"(?:(?!<button)[\s\S])*?>/)?.[0] ?? '';
+    const centerButton = expectedResult.match(/<button(?:(?!<button)[\s\S])*data-image-preset="center"(?:(?!<button)[\s\S])*?>/)?.[0] ?? '';
+    const leftButton = expectedResult.match(/<button(?:(?!<button)[\s\S])*data-image-preset="left"(?:(?!<button)[\s\S])*?>/)?.[0] ?? '';
     expect(largeButton).toContain('is-active');
     expect(largeButton).toContain('aria-pressed="true"');
     expect(mediumButton).toContain('aria-pressed="false"');
     expect(smallButton).not.toContain('is-active');
     expect(smallButton).toContain('aria-pressed="false"');
+    expect(centerButton).toContain('is-active');
+    expect(centerButton).toContain('aria-pressed="true"');
+    expect(leftButton).toContain('aria-pressed="false"');
+    expect(expectedResult).toContain('data-image-size-preset="large"');
   });
 
   test('expected result: PHVY images without explicit sizing indicate fit width', () => {

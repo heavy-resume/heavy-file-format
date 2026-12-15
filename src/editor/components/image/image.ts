@@ -40,6 +40,7 @@ const lazyImageHydrationObservers = new WeakMap<ParentNode, IntersectionObserver
 const imageAttachmentPickerStates = new WeakMap<HTMLElement, { expanded: boolean; observer: ResizeObserver | null }>();
 const IMAGE_ATTACHMENT_PICKER_ROWS = 2;
 export const IMAGE_ATTACHMENT_ACCEPT = 'image/png,image/jpeg,image/webp,image/svg+xml,image/avif,image/bmp,image/x-icon';
+const IMAGE_ALIGN_PRESETS = ['left', 'center', 'right'] as const;
 const IMAGE_SIZE_PRESETS = ['small', 'medium', 'large', 'fit-width', 'fit-height'] as const;
 
 export function getImageBlobUrl(filename: string): string | null {
@@ -296,7 +297,7 @@ export function bindLazyImageHydration(root: ParentNode): void {
   }
   const imagesByScroller = new Map<Element | null, HTMLImageElement[]>();
   images.forEach((image) => {
-    const scroller = image.closest('.reader-document, .editor-tree');
+    const scroller = image.closest('.reader-document, .editor-tree, .component-editor-modal-body');
     imagesByScroller.set(scroller, [...(imagesByScroller.get(scroller) ?? []), image]);
   });
   const observers: IntersectionObserver[] = [];
@@ -665,6 +666,9 @@ function renderPreview(
     const missing = `<div class="image-empty muted">Missing attachment: ${helpers.escapeHtml(filename)}</div>`;
     return editableCaption ? `<figure class="image-figure">${missing}${captionHtml}</figure>` : missing;
   }
+  if (editableCaption) {
+    return `<figure class="image-figure"><div class="image-preview-frame">${image}</div>${captionHtml}</figure>`;
+  }
   return `<figure class="image-figure">${image}${captionHtml}</figure>`;
 }
 
@@ -693,27 +697,32 @@ function renderEditableImageCaption(
   </figcaption>`;
 }
 
+function getActiveImageSizePreset(css: string): string | null {
+  return getMatchingImagePresetCss(css, IMAGE_SIZE_PRESETS)
+    ?? (state.document.extension === '.phvy' && !hasExplicitImageSizeCss(css) ? 'fit-width' : null);
+}
+
 export const renderImageEditor: ComponentEditorRenderer = (sectionKey, block, helpers) => {
   const filename = block.schema.imageFile.trim();
   const downloadUrl = filename ? getImageBlobUrl(filename) : null;
   const canDeleteCurrentImage = filename && getImageAttachmentReferenceCount(filename) === 1;
-  const matchedSizePreset = getMatchingImagePresetCss(block.schema.css, IMAGE_SIZE_PRESETS);
-  const activeSizePreset = matchedSizePreset
-    ?? (state.document.extension === '.phvy' && !hasExplicitImageSizeCss(block.schema.css) ? 'fit-width' : null);
+  const activeAlignPreset = getMatchingImagePresetCss(block.schema.css, IMAGE_ALIGN_PRESETS);
+  const activeSizePreset = getActiveImageSizePreset(block.schema.css);
+  const sizePresetAttr = activeSizePreset ? ` data-image-size-preset="${helpers.escapeAttr(activeSizePreset)}"` : '';
   return `
     <div class="image-editor">
       <div class="image-toolbar">
         <div class="toolbar-segment image-align-buttons" role="group" aria-label="Image alignment">
-          <button type="button" class="ghost" data-action="image-preset" data-image-preset="left" data-section-key="${helpers.escapeAttr(sectionKey)}" data-block-id="${helpers.escapeAttr(block.id)}" title="Align left">Left</button>
-          <button type="button" class="ghost" data-action="image-preset" data-image-preset="center" data-section-key="${helpers.escapeAttr(sectionKey)}" data-block-id="${helpers.escapeAttr(block.id)}" title="Align center">Center</button>
-          <button type="button" class="ghost" data-action="image-preset" data-image-preset="right" data-section-key="${helpers.escapeAttr(sectionKey)}" data-block-id="${helpers.escapeAttr(block.id)}" title="Align right">Right</button>
+          ${renderImagePresetButton('left', 'Left', 'Align left', activeAlignPreset, sectionKey, block.id, helpers)}
+          ${renderImagePresetButton('center', 'Center', 'Align center', activeAlignPreset, sectionKey, block.id, helpers)}
+          ${renderImagePresetButton('right', 'Right', 'Align right', activeAlignPreset, sectionKey, block.id, helpers)}
         </div>
         <div class="toolbar-segment image-fit-buttons" role="group" aria-label="Image size">
-          ${renderImageSizePresetButton('small', 'Small', 'Small (20rem wide)', activeSizePreset, sectionKey, block.id, helpers)}
-          ${renderImageSizePresetButton('medium', 'Medium', 'Medium (30rem wide)', activeSizePreset, sectionKey, block.id, helpers)}
-          ${renderImageSizePresetButton('large', 'Large', 'Large (40rem wide)', activeSizePreset, sectionKey, block.id, helpers)}
-          ${renderImageSizePresetButton('fit-width', 'Fit Width', 'Fit width', activeSizePreset, sectionKey, block.id, helpers)}
-          ${renderImageSizePresetButton('fit-height', 'Fit Height', 'Fit height', activeSizePreset, sectionKey, block.id, helpers)}
+          ${renderImagePresetButton('small', 'Small', 'Small (20rem wide)', activeSizePreset, sectionKey, block.id, helpers)}
+          ${renderImagePresetButton('medium', 'Medium', 'Medium (30rem wide)', activeSizePreset, sectionKey, block.id, helpers)}
+          ${renderImagePresetButton('large', 'Large', 'Large (40rem wide)', activeSizePreset, sectionKey, block.id, helpers)}
+          ${renderImagePresetButton('fit-width', 'Fit Width', 'Fit width', activeSizePreset, sectionKey, block.id, helpers)}
+          ${renderImagePresetButton('fit-height', 'Fit Height', 'Fit height', activeSizePreset, sectionKey, block.id, helpers)}
         </div>
         <div class="image-utility-buttons">
           ${filename && downloadUrl ? `<button
@@ -737,7 +746,7 @@ export const renderImageEditor: ComponentEditorRenderer = (sectionKey, block, he
         class="image-dropzone${filename ? ' has-image' : ''}"
         data-image-dropzone="true"
         data-section-key="${helpers.escapeAttr(sectionKey)}"
-        data-block-id="${helpers.escapeAttr(block.id)}"
+        data-block-id="${helpers.escapeAttr(block.id)}"${sizePresetAttr}
       >
         ${canDeleteCurrentImage ? `<button
           type="button"
@@ -868,7 +877,7 @@ function placeImageAltTextModal(surface: HTMLElement, modal: HTMLElement, trigge
   modal.style.top = `${Math.round(y)}px`;
 }
 
-function renderImageSizePresetButton(
+function renderImagePresetButton(
   preset: string,
   label: string,
   title: string,
@@ -891,6 +900,51 @@ function refreshImageEditorSection(sectionKey: string): void {
   }
 }
 
+function syncImageEditorPresetDom(sectionKey: string, blockId: string, css: string): boolean {
+  if (typeof document === 'undefined' || typeof CSS === 'undefined' || typeof CSS.escape !== 'function') {
+    return false;
+  }
+  const escapedSection = CSS.escape(sectionKey);
+  const escapedBlock = CSS.escape(blockId);
+  const dropzones = Array.from(document.querySelectorAll<HTMLElement>(
+    `[data-image-dropzone="true"][data-section-key="${escapedSection}"][data-block-id="${escapedBlock}"]`
+  ));
+  if (dropzones.length === 0) {
+    return false;
+  }
+  const activeAlignPreset = getMatchingImagePresetCss(css, IMAGE_ALIGN_PRESETS);
+  const activeSizePreset = getActiveImageSizePreset(css);
+  const sanitizedCss = sanitizeInlineCss(css);
+  for (const dropzone of dropzones) {
+    if (activeSizePreset) {
+      dropzone.dataset.imageSizePreset = activeSizePreset;
+    } else {
+      delete dropzone.dataset.imageSizePreset;
+    }
+    const image = dropzone.querySelector<HTMLImageElement>('.image-block-img');
+    if (image) {
+      if (sanitizedCss) {
+        image.setAttribute('style', sanitizedCss);
+      } else {
+        image.removeAttribute('style');
+      }
+    }
+    const editor = dropzone.closest<HTMLElement>('.image-editor');
+    editor?.querySelectorAll<HTMLButtonElement>('button[data-action="image-preset"]').forEach((button) => {
+      const buttonPreset = button.dataset.imagePreset ?? '';
+      const active = buttonPreset === activeSizePreset || buttonPreset === activeAlignPreset;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+  document.querySelectorAll<HTMLTextAreaElement>(
+    `[data-field="block-css"][data-section-key="${escapedSection}"][data-block-id="${escapedBlock}"]`
+  ).forEach((textarea) => {
+    textarea.value = css;
+  });
+  return true;
+}
+
 export function applyImagePreset(sectionKey: string, blockId: string, preset: string): void {
   const block = findBlockByIds(sectionKey, blockId);
   if (!block) return;
@@ -900,7 +954,9 @@ export function applyImagePreset(sectionKey: string, blockId: string, preset: st
   block.schema.css = merged;
   syncReusableTemplateForBlock(sectionKey, blockId);
   getRefreshReaderPanels()();
-  refreshImageEditorSection(sectionKey);
+  if (!syncImageEditorPresetDom(sectionKey, blockId, block.schema.css)) {
+    refreshImageEditorSection(sectionKey);
+  }
 }
 
 export function useExistingImageAttachment(sectionKey: string, blockId: string, filename: string): void {

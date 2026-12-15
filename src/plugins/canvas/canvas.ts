@@ -570,13 +570,14 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
     }
     toolbar.hidden = false;
     layersPanel.hidden = false;
-    const { viewerDrawing, strokeWidth } = config();
+    const { viewerDrawing, strokeWidth, allowDownload } = config();
     const focused = document.activeElement;
     const editingToolbarField = focused instanceof HTMLInputElement && toolbar.contains(focused);
     toolbarStale = gestureInProgress() || toolbarPointerDown;
     if (!editingToolbarField && !toolbarStale) toolbarHandles = renderCanvasToolbar(toolbar, {
       viewerDrawing,
       viewerDrawingDisabled,
+      allowDownload,
       color: currentColor(),
       fillColor,
       lastFillColor,
@@ -594,8 +595,8 @@ function build(ctx: HvyPluginContext): HvyPluginInstance {
       },
       setConfig: (patch) => ctx.setConfig(patch),
       openSettings: (invoker) => {
-        const { width, height, gridSize } = config();
-        openCanvasSettingsDialog({ width, height, gridSize, invoker, setConfig: (patch) => ctx.setConfig(patch) });
+        const { width, height, gridSize, allowDownload: downloadEnabled } = config();
+        openCanvasSettingsDialog({ width, height, gridSize, allowDownload: downloadEnabled, invoker, setConfig: (patch) => ctx.setConfig(patch) });
       },
       openExport: (invoker) => {
         const { width, height } = config();

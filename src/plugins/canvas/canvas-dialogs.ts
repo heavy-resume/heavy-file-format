@@ -19,6 +19,7 @@ export function openCanvasSettingsDialog(options: {
   width: number;
   height: number;
   gridSize: number;
+  allowDownload: boolean;
   invoker: HTMLElement;
   setConfig(patch: JsonObject): void;
 }): void {
@@ -29,6 +30,7 @@ export function openCanvasSettingsDialog(options: {
       canvasModalNumberField('Width', options.width, 100, 4096, (next) => options.setConfig({ width: next }), 'Artboard width in pixels at 100% zoom.'),
       canvasModalNumberField('Height', options.height, 100, 4096, (next) => options.setConfig({ height: next }), 'Artboard height in pixels at 100% zoom.'),
       canvasModalNumberField('Grid size', options.gridSize, 0, 400, (next) => options.setConfig({ gridSize: next }), 'Grid spacing in pixels; 0 hides the grid. Editor only.'),
+      canvasModalToggleField('Allow download', options.allowDownload, (allowDownload) => options.setConfig({ allowDownload })),
     ],
   });
 }

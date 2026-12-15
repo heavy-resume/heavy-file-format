@@ -14,6 +14,8 @@ import {
 } from './css-editor-model';
 import { renderSpacingBoxModel } from './spacing-box-model';
 
+export type CssVisualEditorContext = 'default' | 'grid' | 'grid-cell';
+
 export interface CssFieldWithVisualEditorOptions {
   label: string;
   value: string;
@@ -22,6 +24,7 @@ export interface CssFieldWithVisualEditorOptions {
   textareaPlaceholder?: string;
   textareaAttributes?: Record<string, string>;
   ariaLabelPrefix?: string;
+  context?: CssVisualEditorContext;
 }
 
 interface PresetOption {
@@ -36,6 +39,27 @@ const CATEGORIES: ReadonlyArray<{ id: CssVisualCategory; label: string }> = [
   { id: 'colors', label: 'Colors' },
   { id: 'border', label: 'Border' },
   { id: 'typography', label: 'Type' },
+];
+
+const VERTICAL_ALIGN_PRESETS: readonly PresetOption[] = [
+  { label: 'Top', value: 'start' },
+  { label: 'Middle', value: 'center' },
+  { label: 'Bottom', value: 'end' },
+  { label: 'Stretch', value: 'stretch' },
+];
+
+const HORIZONTAL_ALIGN_PRESETS: readonly PresetOption[] = [
+  { label: 'Left', value: 'start' },
+  { label: 'Center', value: 'center' },
+  { label: 'Right', value: 'end' },
+  { label: 'Stretch', value: 'stretch' },
+];
+
+const GAP_PRESETS: readonly PresetOption[] = [
+  { label: 'None', value: '0' },
+  { label: 'Tight', value: '0.4rem' },
+  { label: 'Normal', value: '0.75rem' },
+  { label: 'Roomy', value: '1.25rem' },
 ];
 
 const DISPLAY_PRESETS: readonly PresetOption[] = [
@@ -95,14 +119,47 @@ const SHADOW_PRESETS: readonly PresetOption[] = [
   { label: 'Large', value: '0 12px 28px var(--hvy-shadow-lg)' },
 ];
 
-const FONT_WEIGHT_PRESETS: readonly PresetOption[] = [
-  { label: '400', value: '400' },
-  { label: '500', value: '500' },
-  { label: '600', value: '600' },
-  { label: '700', value: '700' },
+const BORDER_WIDTH_PRESETS: readonly PresetOption[] = [
+  { label: 'Thin', value: '1px' },
+  { label: 'Medium', value: '2px' },
+  { label: 'Thick', value: '4px' },
 ];
 
+const BORDER_RADIUS_PRESETS: readonly PresetOption[] = [
+  { label: 'Sharp', value: '0' },
+  { label: 'Soft', value: '6px' },
+  { label: 'Rounded', value: '12px' },
+  { label: 'Pill', value: '999px' },
+];
+
+const FONT_SIZE_PRESETS: readonly PresetOption[] = [
+  { label: 'Small', value: '0.85rem' },
+  { label: 'Normal', value: '1rem' },
+  { label: 'Large', value: '1.15rem' },
+  { label: 'XL', value: '1.35rem' },
+];
+
+const LINE_HEIGHT_PRESETS: readonly PresetOption[] = [
+  { label: 'Tight', value: '1.25' },
+  { label: 'Normal', value: '1.5' },
+  { label: 'Relaxed', value: '1.75' },
+];
+
+const FONT_WEIGHT_PRESETS: readonly PresetOption[] = [
+  { label: 'Normal', value: '400' },
+  { label: 'Medium', value: '500' },
+  { label: 'Semibold', value: '600' },
+  { label: 'Bold', value: '700' },
+];
+
+interface ActiveCssVisualModal {
+  modal: HTMLElement;
+  placeholder: HTMLElement;
+  returnFocus: HTMLElement | null;
+}
+
 const boundRoots = new WeakSet<HTMLElement>();
+const activeModals = new WeakMap<HTMLElement, ActiveCssVisualModal>();
 
 export function renderCssFieldWithVisualEditor(options: CssFieldWithVisualEditorOptions): string {
   const visualState = parseCssVisualState(options.value);
@@ -118,8 +175,13 @@ export function renderCssFieldWithVisualEditor(options: CssFieldWithVisualEditor
 
   const prefix = options.ariaLabelPrefix?.trim() || 'CSS';
   const labelFor = options.textareaId ? ` for="${escapeAttr(options.textareaId)}"` : '';
+  const context: CssVisualEditorContext = options.context ?? 'default';
+  const defaultCategory: CssVisualCategory = context === 'grid-cell' ? 'layout' : 'spacing';
+  const hasAdvancedLayoutValues = Boolean(
+    visualState.display || visualState.width || visualState['max-width'] || visualState['min-height']
+  );
 
-  return `<div class="hvy-css-field" data-hvy-css-editor="true" data-active-category="spacing">
+  return `<div class="hvy-css-field" data-hvy-css-editor="true" data-active-category="${defaultCategory}" data-css-editor-title="${escapeAttr(`${prefix} CSS`)}">
     <div class="hvy-css-field-head">
       <label class="hvy-css-field-label"${labelFor}>${escapeHtml(options.label)}</label>
     </div>
@@ -137,19 +199,22 @@ export function renderCssFieldWithVisualEditor(options: CssFieldWithVisualEditor
     <div class="hvy-css-visual-editor" data-css-editor-panel="true" hidden>
       <div class="hvy-css-visual-editor-head">
         <div class="hvy-css-visual-editor-tabs" role="tablist" aria-label="${escapeAttr(`${prefix} CSS property categories`)}">
-          ${CATEGORIES.map((category, index) => `
+          ${CATEGORIES.map((category) => {
+            const isDefault = category.id === defaultCategory;
+            return `
             <button
               type="button"
               role="tab"
-              class="hvy-css-visual-tab${index === 0 ? ' is-active' : ''}${counts[category.id] > 0 ? ' has-values' : ''}"
+              class="hvy-css-visual-tab${isDefault ? ' is-active' : ''}${counts[category.id] > 0 ? ' has-values' : ''}"
               data-css-editor-action="tab"
               data-css-editor-category="${category.id}"
-              aria-selected="${index === 0 ? 'true' : 'false'}"
+              aria-selected="${isDefault ? 'true' : 'false'}"
             >
               <span>${category.label}</span>
               <span class="hvy-css-visual-tab-dot" aria-hidden="true"></span>
             </button>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
         <div class="hvy-css-visual-editor-head-actions">
           <button
@@ -168,7 +233,7 @@ export function renderCssFieldWithVisualEditor(options: CssFieldWithVisualEditor
         </div>
       </div>
       <div class="hvy-css-visual-editor-body">
-        <div class="hvy-css-visual-pane" data-css-editor-pane="spacing">
+        <div class="hvy-css-visual-pane" data-css-editor-pane="spacing"${defaultCategory === 'spacing' ? '' : ' hidden'}>
           ${renderSpacingBoxModel({
             ariaLabel: `${prefix} box model spacing`,
             values: visualState,
@@ -177,41 +242,51 @@ export function renderCssFieldWithVisualEditor(options: CssFieldWithVisualEditor
             }),
           })}
         </div>
-        <div class="hvy-css-visual-pane" data-css-editor-pane="layout" hidden>
-          ${renderPresetRow('Display', 'display', DISPLAY_PRESETS, visualState.display)}
-          ${renderPresetRow('Text Align', 'text-align', TEXT_ALIGN_PRESETS, visualState['text-align'])}
-          <div class="hvy-css-control-grid">
-            ${renderTextControl('Width', 'width', visualState.width, '100%')}
-            ${renderTextControl('Max Width', 'max-width', visualState['max-width'], '42rem')}
-            ${renderTextControl('Min Height', 'min-height', visualState['min-height'], 'auto')}
-            ${renderTextControl('Gap', 'gap', visualState.gap, '0.75rem')}
-          </div>
+        <div class="hvy-css-visual-pane" data-css-editor-pane="layout"${defaultCategory === 'layout' ? '' : ' hidden'}>
+          ${context === 'grid-cell'
+            ? `${renderPresetRow('Vertical Position', 'align-self', VERTICAL_ALIGN_PRESETS, visualState['align-self'])}
+               ${renderPresetRow('Horizontal Position', 'justify-self', HORIZONTAL_ALIGN_PRESETS, visualState['justify-self'])}`
+            : renderPresetRow(context === 'grid' ? 'Row Vertical Align' : 'Vertical Align', 'align-items', VERTICAL_ALIGN_PRESETS, visualState['align-items'])
+          }
+          ${renderPresetRow('Text Alignment', 'text-align', TEXT_ALIGN_PRESETS, visualState['text-align'])}
+          ${context === 'grid'
+            ? `<div class="hvy-css-control-grid">
+                ${renderInputWithPresets('Vertical Gap', 'row-gap', visualState['row-gap'], '0.5rem', GAP_PRESETS)}
+                ${renderInputWithPresets('Horizontal Gap', 'column-gap', visualState['column-gap'], '0.9rem', GAP_PRESETS)}
+              </div>`
+            : context === 'grid-cell'
+              ? ''
+              : renderInputWithPresets('Space Between Items', 'gap', visualState.gap, '0.75rem', GAP_PRESETS)
+          }
+          <details class="hvy-css-advanced-group"${hasAdvancedLayoutValues ? ' open' : ''}>
+            <summary>Advanced sizing &amp; display</summary>
+            <div class="hvy-css-advanced-group-body">
+              ${renderPresetRow('Display', 'display', DISPLAY_PRESETS, visualState.display)}
+              <div class="hvy-css-control-grid">
+                ${renderTextControl('Width', 'width', visualState.width, '100%')}
+                ${renderTextControl('Max Width', 'max-width', visualState['max-width'], '42rem')}
+                ${renderTextControl('Min Height', 'min-height', visualState['min-height'], 'auto')}
+                ${context === 'grid-cell' ? renderTextControl('Gap', 'gap', visualState.gap, '0.75rem') : ''}
+              </div>
+            </div>
+          </details>
         </div>
         <div class="hvy-css-visual-pane" data-css-editor-pane="colors" hidden>
           ${renderColorControl('Background', 'background-color', visualState['background-color'], 'var(--hvy-surface-alt)', BACKGROUND_TOKEN_PRESETS)}
           ${renderColorControl('Text Color', 'color', visualState.color, 'var(--hvy-text)', TEXT_COLOR_TOKEN_PRESETS)}
-          <div class="hvy-css-control-row">
-            ${renderTextControl('Opacity', 'opacity', visualState.opacity, '1')}
-            <div class="hvy-css-preset-strip" aria-label="Opacity presets">
-              ${renderPresetButtons('opacity', OPACITY_PRESETS, visualState.opacity)}
-            </div>
-          </div>
+          ${renderInputWithPresets('Opacity', 'opacity', visualState.opacity, '1', OPACITY_PRESETS)}
         </div>
         <div class="hvy-css-visual-pane" data-css-editor-pane="border" hidden>
           ${renderPresetRow('Border Style', 'border-style', BORDER_STYLE_PRESETS, visualState['border-style'])}
-          <div class="hvy-css-control-grid">
-            ${renderTextControl('Border Width', 'border-width', visualState['border-width'], '1px')}
-            ${renderTextControl('Border Radius', 'border-radius', visualState['border-radius'], '8px')}
-          </div>
+          ${renderInputWithPresets('Thickness', 'border-width', visualState['border-width'], '1px', BORDER_WIDTH_PRESETS)}
+          ${renderInputWithPresets('Corner Rounding', 'border-radius', visualState['border-radius'], '8px', BORDER_RADIUS_PRESETS)}
           ${renderColorControl('Border Color', 'border-color', visualState['border-color'], 'var(--hvy-border)', BORDER_COLOR_TOKEN_PRESETS)}
           ${renderPresetRow('Shadow', 'box-shadow', SHADOW_PRESETS, visualState['box-shadow'])}
         </div>
         <div class="hvy-css-visual-pane" data-css-editor-pane="typography" hidden>
-          <div class="hvy-css-control-grid">
-            ${renderTextControl('Font Size', 'font-size', visualState['font-size'], '0.95rem')}
-            ${renderTextControl('Line Height', 'line-height', visualState['line-height'], '1.5')}
-          </div>
-          ${renderPresetRow('Font Weight', 'font-weight', FONT_WEIGHT_PRESETS, visualState['font-weight'])}
+          ${renderInputWithPresets('Text Size', 'font-size', visualState['font-size'], '0.95rem', FONT_SIZE_PRESETS)}
+          ${renderInputWithPresets('Line Spacing', 'line-height', visualState['line-height'], '1.5', LINE_HEIGHT_PRESETS)}
+          ${renderPresetRow('Weight', 'font-weight', FONT_WEIGHT_PRESETS, visualState['font-weight'])}
         </div>
       </div>
     </div>
@@ -239,22 +314,26 @@ export function bindCssVisualEditor(root: HTMLElement): void {
     }
     const action = actionBtn.dataset.cssEditorAction;
     if (action === 'toggle') {
+      event.stopPropagation();
       const panel = container.querySelector<HTMLElement>('[data-css-editor-panel="true"]');
       if (!panel) return;
-      setPanelOpen(container, panel.hidden);
+      setPanelOpen(container, panel.hidden, root);
       return;
     }
     if (action === 'close') {
-      setPanelOpen(container, false);
+      event.stopPropagation();
+      setPanelOpen(container, false, root);
       return;
     }
     if (action === 'tab') {
+      event.stopPropagation();
       const category = actionBtn.dataset.cssEditorCategory as CssVisualCategory | undefined;
       if (!category) return;
       setActiveCategory(container, category);
       return;
     }
     if (action === 'preset') {
+      event.stopPropagation();
       const prop = actionBtn.dataset.cssEditorProp as CssVisualProperty | undefined;
       const presetValue = actionBtn.dataset.cssEditorValue ?? '';
       if (!prop) return;
@@ -262,6 +341,7 @@ export function bindCssVisualEditor(root: HTMLElement): void {
       return;
     }
     if (action === 'clear-category') {
+      event.stopPropagation();
       const category = (container.dataset.activeCategory as CssVisualCategory | undefined) ?? 'spacing';
       const textarea = getTextarea(container);
       if (!textarea) return;
@@ -304,18 +384,105 @@ export function bindCssVisualEditor(root: HTMLElement): void {
   });
 }
 
-function setPanelOpen(container: HTMLElement, open: boolean): void {
+function setPanelOpen(container: HTMLElement, open: boolean, root?: HTMLElement): void {
   const panel = container.querySelector<HTMLElement>('[data-css-editor-panel="true"]');
   const trigger = container.querySelector<HTMLButtonElement>('[data-css-editor-action="toggle"]');
   const textarea = getTextarea(container);
   if (!panel || !trigger) {
     return;
   }
-  panel.hidden = !open;
-  trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
-  trigger.classList.toggle('is-open', open);
-  if (open && textarea) {
-    syncVisualControlsFromCss(container, textarea.value);
+  if (open) {
+    if (!activeModals.has(container) && !container.closest('.modal-panel')) {
+      openCssVisualEditorModal(container, trigger, root);
+    }
+    panel.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    trigger.classList.add('is-open');
+    if (textarea) {
+      syncVisualControlsFromCss(container, textarea.value);
+    }
+    return;
+  }
+
+  panel.hidden = true;
+  trigger.setAttribute('aria-expanded', 'false');
+  trigger.classList.remove('is-open');
+  closeCssVisualEditorModal(container);
+}
+
+function openCssVisualEditorModal(container: HTMLElement, trigger: HTMLElement, root?: HTMLElement): void {
+  const host = container.closest<HTMLElement>('.editor-shell, .viewer-shell, .document-meta-pane') ?? root ?? container.ownerDocument.body;
+  const parent = container.parentElement;
+  if (!parent) {
+    return;
+  }
+  const title = container.dataset.cssEditorTitle?.trim() || 'Edit CSS';
+  const placeholder = container.ownerDocument.createElement('span');
+  placeholder.hidden = true;
+  placeholder.dataset.cssEditorModalPlaceholder = 'true';
+  parent.insertBefore(placeholder, container);
+
+  const modal = container.ownerDocument.createElement('div');
+  modal.className = 'modal-root hvy-css-visual-modal-root';
+  modal.dataset.cssVisualModal = 'true';
+
+  const overlay = container.ownerDocument.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.dataset.cssEditorModalClose = 'true';
+
+  const dialog = container.ownerDocument.createElement('section');
+  dialog.className = 'modal-panel hvy-css-visual-modal';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', title);
+
+  const head = container.ownerDocument.createElement('div');
+  head.className = 'modal-head hvy-css-visual-modal-head';
+  const heading = container.ownerDocument.createElement('strong');
+  heading.textContent = title;
+  const closeButton = container.ownerDocument.createElement('button');
+  closeButton.type = 'button';
+  closeButton.className = 'ghost remove-x';
+  closeButton.dataset.cssEditorModalClose = 'true';
+  closeButton.setAttribute('aria-label', `Close ${title}`);
+  closeButton.innerHTML = closeIcon();
+  head.append(heading, closeButton);
+
+  dialog.append(head, container);
+  modal.append(overlay, dialog);
+
+  modal.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('[data-css-editor-modal-close="true"]')) {
+      event.stopPropagation();
+      setPanelOpen(container, false, root);
+    }
+  });
+  modal.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    setPanelOpen(container, false, root);
+  });
+
+  activeModals.set(container, { modal, placeholder, returnFocus: trigger });
+  host.append(modal);
+}
+
+function closeCssVisualEditorModal(container: HTMLElement): void {
+  const active = activeModals.get(container);
+  if (!active) {
+    return;
+  }
+  activeModals.delete(container);
+  if (active.placeholder.isConnected) {
+    active.placeholder.replaceWith(container);
+  }
+  active.modal.remove();
+  if (active.returnFocus?.isConnected) {
+    active.returnFocus.focus({ preventScroll: true });
   }
 }
 
@@ -418,6 +585,21 @@ function syncVisualControlsFromCss(
 
 function getTextarea(container: HTMLElement): HTMLTextAreaElement | null {
   return container.querySelector<HTMLTextAreaElement>('textarea[data-css-editor-textarea="true"]');
+}
+
+function renderInputWithPresets(
+  label: string,
+  property: CssVisualProperty,
+  value: string,
+  placeholder: string,
+  presets: readonly PresetOption[]
+): string {
+  return `<div class="hvy-css-control-row">
+    ${renderTextControl(label, property, value, placeholder)}
+    <div class="hvy-css-preset-strip" aria-label="${escapeAttr(`${label} presets`)}">
+      ${renderPresetButtons(property, presets, value)}
+    </div>
+  </div>`;
 }
 
 function renderTextControl(

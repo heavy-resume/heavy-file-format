@@ -105,3 +105,87 @@ test('visual CSS editor spacing box switches to mobile layout on narrow screens 
   expect(marginLeftBox?.width ?? 0).toBeGreaterThanOrEqual(60);
   expect(marginRightBox?.width ?? 0).toBeGreaterThanOrEqual(60);
 });
+
+test('expected result: grid cell meta and grid component meta visual CSS editors provide vertical alignment presets', async ({ page }) => {
+  test.setTimeout(5_000);
+  await page.addInitScript(() => { localStorage.clear(); sessionStorage.clear(); });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Raw', exact: true }).click();
+  await page.locator('#rawEditor').fill(`---
+hvy_version: 0.1
+---
+<!--hvy: {"id":"grid-align-section"}-->
+#! Grid Align
+
+ <!--hvy:grid {"id":"align-grid","gridColumns":2}-->
+  <!--hvy:grid:0 {"id":"left-cell"}-->
+   <!--hvy:text {"id":"left-text"}-->
+    Short note
+  <!--hvy:grid:1 {"id":"right-cell"}-->
+   <!--hvy:text {"id":"right-text"}-->
+    Taller sibling
+`);
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+
+  await page.locator('.editor-block-passive', { has: page.locator('.editor-grid-passive-preview') }).click();
+  const gridBlock = page.locator('.editor-block[data-active-editor-block="true"]', { has: page.locator('.grid-fields') });
+  const firstCell = gridBlock.locator('.grid-field-row').first();
+
+  await firstCell.locator('.grid-cell-meta-button').click();
+  const cellMeta = firstCell.locator('.grid-cell-meta-body');
+  await expect(cellMeta).toBeVisible();
+  await cellMeta.locator('[data-css-editor-action="toggle"]').click();
+
+  const cssModal = page.locator('.hvy-css-visual-modal');
+  await expect(cssModal).toBeVisible();
+  await expect(cssModal.locator('[data-css-editor-panel="true"]')).toBeVisible();
+  const modalBox = await cssModal.boundingBox();
+  expect(modalBox?.x ?? -1).toBeGreaterThanOrEqual(0);
+
+  await cssModal.locator('[data-css-editor-action="preset"][data-css-editor-prop="align-self"][data-css-editor-value="center"]').click();
+  await expect(cssModal.locator('textarea[data-field="block-grid-item-css"]')).toHaveValue(/align-self:\s*center;/);
+
+  await cssModal.locator('[data-css-editor-modal-close="true"]').first().click();
+  await expect(cssModal).toHaveCount(0);
+  await expect(cellMeta.locator('textarea[data-field="block-grid-item-css"]')).toHaveValue(/align-self:\s*center;/);
+
+  await gridBlock.locator('[data-action="open-component-meta"]').first().click();
+  const modal = page.locator('#modalRoot .component-meta-modal');
+  await expect(modal).toBeVisible();
+  await modal.locator('[data-css-editor-action="toggle"]').click();
+  await modal.locator('[data-css-editor-action="tab"][data-css-editor-category="layout"]').click();
+  await modal.locator('[data-css-editor-action="preset"][data-css-editor-prop="align-items"][data-css-editor-value="center"]').click();
+  await expect(modal.locator('textarea[data-field="block-custom-css"]')).toHaveValue(/align-items:\s*center;/);
+
+  const rowGapInput = modal.locator('input[data-css-editor-prop="row-gap"]');
+  const colGapInput = modal.locator('input[data-css-editor-prop="column-gap"]');
+  const rowGapBox = await rowGapInput.boundingBox();
+  const colGapBox = await colGapInput.boundingBox();
+  expect(Math.abs((rowGapBox?.y ?? 0) - (colGapBox?.y ?? 999))).toBeLessThan(4);
+
+  await modal.locator('[data-css-editor-action="preset"][data-css-editor-prop="row-gap"][data-css-editor-value="0.4rem"]').click();
+  await modal.locator('[data-css-editor-action="preset"][data-css-editor-prop="column-gap"][data-css-editor-value="1.25rem"]').click();
+  await expect(modal.locator('textarea[data-field="block-custom-css"]')).toHaveValue(/row-gap:\s*0\.4rem;\s*column-gap:\s*1\.25rem;/);
+});
+
+test('expected result: document meta Section Default CSS opens visual CSS editor modal and updates document meta', async ({ page }) => {
+  test.setTimeout(5_000);
+  await page.addInitScript(() => { localStorage.clear(); sessionStorage.clear(); });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await page.getByRole('button', { name: 'Document Meta', exact: true }).click();
+
+  const field = page.locator('.meta-panel [data-hvy-css-editor="true"]', { has: page.locator('[data-field="meta-section-default-css"]') });
+  await field.locator('[data-css-editor-action="toggle"]').click();
+
+  const cssModal = page.locator('.hvy-css-visual-modal');
+  await expect(cssModal).toBeVisible();
+  await cssModal.locator('[data-css-editor-action="tab"][data-css-editor-category="border"]').click();
+  await cssModal.locator('[data-css-editor-action="preset"][data-css-editor-prop="border-radius"][data-css-editor-value="12px"]').click();
+
+  await expect(cssModal.locator('textarea[data-field="meta-section-default-css"]')).toHaveValue(/border-radius:\s*12px;/);
+  await cssModal.locator('[data-css-editor-modal-close="true"]').first().click();
+  await expect(cssModal).toHaveCount(0);
+  await expect(page.locator('textarea[data-field="meta-section-default-css"]')).toHaveValue(/border-radius:\s*12px;/);
+});

@@ -12,11 +12,16 @@ export type CssVisualProperty =
   | 'padding-bottom'
   | 'padding-left'
   | 'display'
+  | 'align-items'
+  | 'align-self'
+  | 'justify-self'
   | 'text-align'
   | 'width'
   | 'max-width'
   | 'min-height'
   | 'gap'
+  | 'row-gap'
+  | 'column-gap'
   | 'background-color'
   | 'color'
   | 'opacity'
@@ -39,11 +44,16 @@ export interface CssVisualState {
   'padding-bottom': string;
   'padding-left': string;
   display: string;
+  'align-items': string;
+  'align-self': string;
+  'justify-self': string;
   'text-align': string;
   width: string;
   'max-width': string;
   'min-height': string;
   gap: string;
+  'row-gap': string;
+  'column-gap': string;
   'background-color': string;
   color: string;
   opacity: string;
@@ -97,8 +107,16 @@ const BORDER_PROPERTIES: ReadonlySet<string> = new Set([
   'border-color',
 ]);
 
+const GAP_PROPERTIES: ReadonlySet<string> = new Set([
+  'row-gap',
+  'column-gap',
+]);
+
 const DIRECT_PROPERTIES: ReadonlySet<CssVisualProperty> = new Set([
   'display',
+  'align-items',
+  'align-self',
+  'justify-self',
   'text-align',
   'width',
   'max-width',
@@ -125,7 +143,7 @@ export const CSS_VISUAL_CATEGORY_PROPERTIES: Record<CssVisualCategory, readonly 
     'padding-bottom',
     'padding-left',
   ],
-  layout: ['display', 'text-align', 'width', 'max-width', 'min-height', 'gap'],
+  layout: ['display', 'align-items', 'align-self', 'justify-self', 'text-align', 'width', 'max-width', 'min-height', 'gap', 'row-gap', 'column-gap'],
   colors: ['background-color', 'color', 'opacity'],
   border: ['border-width', 'border-style', 'border-color', 'border-radius', 'box-shadow'],
   typography: ['font-size', 'font-weight', 'line-height'],
@@ -142,11 +160,16 @@ export function createEmptyCssVisualState(): CssVisualState {
     'padding-bottom': '',
     'padding-left': '',
     display: '',
+    'align-items': '',
+    'align-self': '',
+    'justify-self': '',
     'text-align': '',
     width: '',
     'max-width': '',
     'min-height': '',
     gap: '',
+    'row-gap': '',
+    'column-gap': '',
     'background-color': '',
     color: '',
     opacity: '',
@@ -183,6 +206,18 @@ export function parseCssVisualState(css: string): CssVisualState {
       result['border-style'] = parsedBorder.style;
       result['border-color'] = parsedBorder.color;
     } else if (BORDER_PROPERTIES.has(property)) {
+      result[property as keyof CssVisualState] = value;
+    } else if (property === 'gap') {
+      result.gap = value;
+      const tokens = splitCssTokens(value);
+      if (tokens.length === 1) {
+        result['row-gap'] = tokens[0] ?? '';
+        result['column-gap'] = tokens[0] ?? '';
+      } else if (tokens.length >= 2) {
+        result['row-gap'] = tokens[0] ?? '';
+        result['column-gap'] = tokens[1] ?? '';
+      }
+    } else if (GAP_PROPERTIES.has(property)) {
       result[property as keyof CssVisualState] = value;
     } else if (property === 'background' && isSimpleColorValue(value)) {
       result['background-color'] = value;
@@ -231,6 +266,33 @@ export function updateCssVisualProperty(
     return serializeDeclarations(replaceDeclarationGroup(
       declarations,
       (decl) => !decl.isResponsive && (decl.property === 'border' || BORDER_PROPERTIES.has(decl.property)),
+      replacement
+    ));
+  }
+
+  if (property === 'gap') {
+    const replacement = value ? [{ property: 'gap', value }] : [];
+    return serializeDeclarations(replaceDeclarationGroup(
+      declarations,
+      (decl) => !decl.isResponsive && (decl.property === 'gap' || GAP_PROPERTIES.has(decl.property)),
+      replacement
+    ));
+  }
+
+  if (GAP_PROPERTIES.has(property)) {
+    const current = parseCssVisualState(sanitized);
+    current[property] = value;
+    const rowGap = current['row-gap'].trim();
+    const colGap = current['column-gap'].trim();
+    const replacement = rowGap && colGap && rowGap === colGap
+      ? [{ property: 'gap', value: rowGap }]
+      : [
+          ...(rowGap ? [{ property: 'row-gap', value: rowGap }] : []),
+          ...(colGap ? [{ property: 'column-gap', value: colGap }] : []),
+        ];
+    return serializeDeclarations(replaceDeclarationGroup(
+      declarations,
+      (decl) => !decl.isResponsive && (decl.property === 'gap' || GAP_PROPERTIES.has(decl.property)),
       replacement
     ));
   }

@@ -35,12 +35,12 @@ import type { ComponentDefinition } from './types';
 const loadDbTableRuntime = () => import('./plugins/db-table');
 
 export function bindModal(app: HTMLElement): void {
+  bindCssVisualEditor(app);
   const modalRoot = app.querySelector<HTMLDivElement>('#modalRoot');
   if (!modalRoot) {
     return;
   }
   bindReusableDefinitionHistory(modalRoot);
-  bindCssVisualEditor(modalRoot);
 
   modalRoot.addEventListener('mousedown', (event) => {
     if (event.button !== 0 || !(event.target instanceof Element)) return;

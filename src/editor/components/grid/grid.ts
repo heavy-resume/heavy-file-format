@@ -1,11 +1,11 @@
 import './grid.css';
 import type { ComponentEditorRenderer, ComponentReaderRenderer } from '../../component-helpers';
 import type { GridItem } from '../../types';
-import { closeIcon } from '../../../icons';
+import { arrowDownIcon, arrowUpIcon, closeIcon, plusIcon } from '../../../icons';
 import { coerceGridStackWidth, DEFAULT_GRID_STACK_WIDTH } from '../../../grid-ops';
 import { state } from '../../../state';
 import { compileSurfaceResponsiveCss } from '../../../surface-responsive-css';
-import { arrowDownIcon, arrowUpIcon } from '../../../icons';
+import { renderCssFieldWithVisualEditor } from '../css-editor/css-editor';
 
 export const renderGridHeaderControls: ComponentEditorRenderer = (sectionKey, block, helpers) => `
   <div class="grid-columns-header-field" role="group" aria-label="Grid Columns">
@@ -28,18 +28,33 @@ export const renderGridHeaderControls: ComponentEditorRenderer = (sectionKey, bl
   </div>
 `;
 
+export function renderGridRowInsertGutter(
+  sectionKey: string,
+  blockId: string,
+  insertIndex: number,
+  ariaLabel: string,
+  escapeAttr: (value: string) => string
+): string {
+  return `<div class="grid-row-insert-gutter" data-grid-row-insert-index="${insertIndex}">
+    <button
+      type="button"
+      class="grid-row-insert-button"
+      data-action="insert-grid-row"
+      data-section-key="${escapeAttr(sectionKey)}"
+      data-block-id="${escapeAttr(blockId)}"
+      data-grid-row-insert-index="${insertIndex}"
+      aria-label="${escapeAttr(ariaLabel)}"
+      title="Insert grid row"
+    >${plusIcon()}</button>
+  </div>`;
+}
+
 export const renderGridEditor: ComponentEditorRenderer = (sectionKey, block, helpers) => {
   const locked = block.schema.lock && helpers.isReusableDefinitionEditor?.() !== true;
   const advanced = helpers.isAdvancedEditorMode();
+  const columns = Math.max(1, Math.min(6, block.schema.gridColumns || 1));
   const stackWidth = coerceGridStackWidth(block.schema.gridStackWidth);
   const stackClass = getGridStackClass(block.id, stackWidth);
-  const layoutClasses = [
-    'grid-fields',
-    stackWidth === DEFAULT_GRID_STACK_WIDTH ? '' : 'has-custom-grid-stack',
-    stackWidth === 'never' ? 'grid-stack-never' : '',
-    stackClass,
-  ].filter(Boolean).join(' ');
-  const stackCss = renderGridStackCss(stackClass, stackWidth, helpers);
   const firstPlacementTarget = helpers.renderComponentPlacementTarget({
     container: 'grid',
     sectionKey,
@@ -48,6 +63,15 @@ export const renderGridEditor: ComponentEditorRenderer = (sectionKey, block, hel
     targetGridItemId: block.schema.gridItems[0]?.id,
   });
   const placementMode = firstPlacementTarget.length > 0;
+  const showRowInsertGutters = !locked && !placementMode && !state.mobileAdjustmentMode && block.schema.gridItems.length > 0;
+  const layoutClasses = [
+    'grid-fields',
+    showRowInsertGutters ? 'has-row-insert-gutters' : '',
+    stackWidth === DEFAULT_GRID_STACK_WIDTH ? '' : 'has-custom-grid-stack',
+    stackWidth === 'never' ? 'grid-stack-never' : '',
+    stackClass,
+  ].filter(Boolean).join(' ');
+  const stackCss = renderGridStackCss(stackClass, stackWidth, helpers);
   const renderedGridBlocks = new Map(
     helpers.renderEditorGridBlocks(
       sectionKey,
@@ -67,6 +91,10 @@ export const renderGridEditor: ComponentEditorRenderer = (sectionKey, block, hel
           label: 'Grid component type',
         })}
       </div>`;
+  const rowCount = Math.ceil(block.schema.gridItems.length / columns);
+  const trailingRowInsertGutter = showRowInsertGutters
+    ? renderGridRowInsertGutter(sectionKey, block.id, block.schema.gridItems.length, `Insert grid row below row ${rowCount}`, helpers.escapeAttr)
+    : '';
   return `
   ${stackCss}
   <div class="${helpers.escapeAttr(layoutClasses)}" data-section-key="${helpers.escapeAttr(sectionKey)}" data-block-id="${helpers.escapeAttr(block.id)}" style="--grid-columns: ${helpers.escapeAttr(String(block.schema.gridColumns))};">
@@ -74,6 +102,15 @@ export const renderGridEditor: ComponentEditorRenderer = (sectionKey, block, hel
       block.schema.gridItems.length === 0 ? firstPlacementTarget : '',
       ...block.schema.gridItems.map(
         (item, index) => {
+          const rowInsertGutter = showRowInsertGutters && index % columns === 0
+            ? renderGridRowInsertGutter(
+              sectionKey,
+              block.id,
+              index,
+              index === 0 ? 'Insert grid row above row 1' : `Insert grid row before row ${Math.floor(index / columns) + 1}`,
+              helpers.escapeAttr
+            )
+            : '';
           const beforePlacementTarget = index === 0 ? firstPlacementTarget : '';
           const afterPlacementTarget = helpers.renderComponentPlacementTarget({
             container: 'grid',
@@ -85,7 +122,7 @@ export const renderGridEditor: ComponentEditorRenderer = (sectionKey, block, hel
           const cellMeta = advanced ? renderGridCellMeta(sectionKey, block.id, item, helpers) : '';
           // Cell CSS belongs to the rendered document. Applying it to this
           // authoring row can hide or reorder the controls away from source order.
-          return `<div class="grid-field-row">
+          return `${rowInsertGutter}<div class="grid-field-row">
           ${beforePlacementTarget}
           <div class="grid-field-head">
             <div class="section-drag-title">
@@ -115,6 +152,7 @@ export const renderGridEditor: ComponentEditorRenderer = (sectionKey, block, hel
         `;
         }
       ),
+      trailingRowInsertGutter,
       addGridGhost,
     ].join('')}
   </div>
@@ -139,14 +177,21 @@ function renderGridCellMeta(
           item.idGenerated ? '' : item.id
         )}" />
       </label>
-      <label class="grid-cell-css-field">
-        <span>CSS</span>
-        <textarea rows="3" data-section-key="${helpers.escapeAttr(sectionKey)}" data-block-id="${helpers.escapeAttr(
-          blockId
-        )}" data-field="block-grid-item-css" data-grid-item-id="${helpers.escapeAttr(item.id)}" spellcheck="false">${helpers.escapeHtml(
-          item.css ?? ''
-        )}</textarea>
-      </label>
+      <div class="grid-cell-css-field">
+        ${renderCssFieldWithVisualEditor({
+          label: 'CSS',
+          value: item.css ?? '',
+          textareaRows: 3,
+          textareaAttributes: {
+            'data-section-key': sectionKey,
+            'data-block-id': blockId,
+            'data-field': 'block-grid-item-css',
+            'data-grid-item-id': item.id,
+          },
+          ariaLabelPrefix: 'Grid cell',
+          context: 'grid-cell',
+        })}
+      </div>
     </div>
   </details>`;
 }

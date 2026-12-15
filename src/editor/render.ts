@@ -8,7 +8,7 @@ import { renderButtonEditor } from './components/button/button';
 import { renderContainerEditor } from './components/container/container';
 import { renderExpandableEditor } from './components/expandable/expandable';
 import { renderContainerBodyElement } from './components/container/container-css';
-import { renderGridEditor, renderGridHeaderControls } from './components/grid/grid';
+import { renderGridEditor, renderGridHeaderControls, renderGridRowInsertGutter } from './components/grid/grid';
 import { renderImageEditor } from './components/image/image';
 import { renderCarouselEditor } from './components/carousel/carousel';
 import { renderCodeEditor } from './components/code/code';
@@ -60,7 +60,7 @@ import { getScriptingPluginMaxSteps, getScriptingPluginVersion } from '../plugin
 import { SCRIPTING_LIBRARY_OPTIONS } from '../plugins/scripting/python-program';
 import { renderAddComponentPicker } from './component-picker';
 import { getTextFillInPlaceholder, hasTextFillInMarker, removeTextFillInMarkers, splitTextFillIns } from '../text-fill-in';
-import { closeIcon, plusIcon, sparklesIcon, wrenchIcon } from '../icons';
+import { chevronDownIcon, closeIcon, plusIcon, sparklesIcon, wrenchIcon } from '../icons';
 import { getEmptySectionHeadingLevel } from '../section-heading-memory';
 import { getDocumentParagraphSpacing, getDocumentRecolorStrikethrough } from '../document-typography';
 import { coerceGridStackWidth, DEFAULT_GRID_STACK_WIDTH } from '../grid-ops';
@@ -1326,8 +1326,22 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
           targetGridItemId: block.schema.gridItems[0].id,
         })
         : '';
+      const showRowInsertGutters = !block.schema.lock
+        && !state.componentPlacement
+        && !state.mobileAdjustmentMode
+        && block.schema.gridItems.length > 0;
+      const rowCount = Math.ceil(block.schema.gridItems.length / columns);
       const cells = block.schema.gridItems
         .map((item, index) => {
+          const rowInsertGutter = showRowInsertGutters && index % columns === 0
+            ? renderGridRowInsertGutter(
+              sectionKey,
+              block.id,
+              index,
+              index === 0 ? 'Insert grid row above row 1' : `Insert grid row before row ${Math.floor(index / columns) + 1}`,
+              deps.escapeAttr
+            )
+            : '';
           const columnIndex = columns <= 1 ? 1 : (index % columns) + 1;
           const gridColumn = columns <= 1 ? '1 / -1' : `${columnIndex} / span 1`;
           // Keep document cell CSS off passive editor scaffolding because
@@ -1343,10 +1357,13 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
               targetGridItemId: item.id,
             })
             : '';
-          return `<div class="reader-grid-cell is-passive-grid-cell" data-grid-item-id="${deps.escapeAttr(item.id)}" style="${deps.escapeAttr(cellStyle)}">${beforePlacementTarget}${renderedGridBlocks.get(item.block) ?? ''}${trailingPlacementTarget}</div>`;
+          return `${rowInsertGutter}<div class="reader-grid-cell is-passive-grid-cell" data-grid-item-id="${deps.escapeAttr(item.id)}" style="${deps.escapeAttr(cellStyle)}">${beforePlacementTarget}${renderedGridBlocks.get(item.block) ?? ''}${trailingPlacementTarget}</div>`;
         })
         .join('');
-      return `<div class="reader-grid-layout editor-grid-passive-preview" style="grid-template-columns: repeat(${columns}, minmax(0, 1fr));">${cells}</div>`;
+      const trailingRowInsertGutter = showRowInsertGutters
+        ? renderGridRowInsertGutter(sectionKey, block.id, block.schema.gridItems.length, `Insert grid row below row ${rowCount}`, deps.escapeAttr)
+        : '';
+      return `<div class="reader-grid-layout editor-grid-passive-preview${showRowInsertGutters ? ' has-row-insert-gutters' : ''}" style="grid-template-columns: repeat(${columns}, minmax(0, 1fr));">${cells}${trailingRowInsertGutter}</div>`;
     }
 
     if (base === 'plugin' && block.schema.plugin === SCRIPTING_PLUGIN_ID) {
@@ -1712,7 +1729,7 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
           <span>Recolor Strikethrough</span>
           <input type="checkbox" data-field="meta-recolor-strikethrough" ${getDocumentRecolorStrikethrough(state.documentMeta) ? 'checked' : ''} />
         </label>
-        <p class="muted">Use the active theme’s strikethrough color for both the struck text and its line.</p>
+        <div class="muted">Use the active theme’s strikethrough color for both the struck text and its line.</div>
         <label>
           <span>Paragraph Spacing</span>
           <input data-field="meta-paragraph-spacing" placeholder="0.45rem" value="${deps.escapeAttr(getDocumentParagraphSpacing(state.documentMeta))}" />
@@ -1731,16 +1748,17 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
           <span aria-hidden="true">h</span>
           <button type="button" class="${deps.escapeAttr(imageAttachmentReductionButtonClass)}" data-action="reduce-existing-image-attachments"${imageAttachmentReductionButtonDisabled ? ' disabled' : ''}>${deps.escapeHtml(imageAttachmentReductionButtonLabel)}</button>
         </div>
-        <label>
-          <span>Section Default CSS</span>
-          <input
-            data-field="meta-section-default-css"
-            spellcheck="false"
-            placeholder="margin: 0 0 0.5rem;"
-            value="${deps.escapeAttr(sectionDefaultCss)}"
-          />
-        </label>
-        <div class="muted">Applied to every section before its section-specific CSS.</p>
+        ${renderCssFieldWithVisualEditor({
+      label: 'Section Default CSS',
+      value: sectionDefaultCss,
+      textareaRows: 2,
+      textareaPlaceholder: 'margin: 0 0 0.5rem;',
+      textareaAttributes: {
+        'data-field': 'meta-section-default-css',
+      },
+      ariaLabelPrefix: 'Section default',
+    })}
+        <div class="muted">Applied to every section before its section-specific CSS.</div>
         <label class="checkbox-label">
           <span>New Sections Contained</span>
           <input
@@ -1788,10 +1806,6 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
               ${descriptionPopulate.isRunning ? 'disabled' : ''}
             >${descriptionPopulate.isRunning ? 'Generating...' : 'Populate Missing'}</button>
           </label>
-        </div>
-        ${descriptionPopulate.status ? `<div class="muted">${deps.escapeHtml(descriptionPopulate.status)}</div>` : ''}
-        ${descriptionPopulate.skippedLeaves > 0 ? `<div class="muted">${deps.escapeHtml(`${descriptionPopulate.skippedLeaves} component${descriptionPopulate.skippedLeaves === 1 ? '' : 's'} skipped.`)}</div>` : ''}
-        <div class="editor-grid">
           <label>
             <span>Theme Colors</span>
             <button type="button" class="ghost" data-action="open-theme-modal">
@@ -1799,6 +1813,8 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
             </button>
           </label>
         </div>
+        ${descriptionPopulate.status ? `<div class="muted">${deps.escapeHtml(descriptionPopulate.status)}</div>` : ''}
+        ${descriptionPopulate.skippedLeaves > 0 ? `<div class="muted">${deps.escapeHtml(`${descriptionPopulate.skippedLeaves} component${descriptionPopulate.skippedLeaves === 1 ? '' : 's'} skipped.`)}</div>` : ''}
         <div class="meta-panel-head">
           <strong>Paragraph Styles</strong>
           <button type="button" class="ghost" data-action="add-text-line-style">Add Style</button>
@@ -1853,7 +1869,7 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
         </div>
         <div class="component-defs">
           ${sectionDefs.length === 0
-        ? '<div class="muted">Save a section as a template from its header to make it available here and in the add-section controls.</div>'
+        ? '<div class="muted template-def-empty">Save a section as a template from its header to make it available here and in the add-section controls.</div>'
         : sectionDefs
           .map(
             ({ def, index }) => {
@@ -1867,7 +1883,7 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
                         </span>
                         <span class="template-def-summary-actions">
                           <button type="button" class="secondary" data-action="open-reusable-definition-editor" data-template-kind="section" data-section-def-index="${index}">Edit Template</button>
-                          <span class="template-def-summary-icon" aria-hidden="true">⌄</span>
+                          <span class="template-def-summary-icon" aria-hidden="true">${chevronDownIcon()}</span>
                         </span>
                       </summary>
                       <div class="template-def-body">
@@ -1978,7 +1994,7 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
             <strong data-text-line-style-sample-label>${deps.escapeHtml(label)}</strong>
             <span>${deps.escapeHtml(name)}</span>
           </span>
-          <span class="template-def-summary-icon" aria-hidden="true">⌄</span>
+          <span class="template-def-summary-icon" aria-hidden="true">${chevronDownIcon()}</span>
         </summary>
         <div class="template-def-body">
           <div class="text-line-style-row-head">
@@ -2030,7 +2046,7 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
             <strong data-heading-style-sample-label>${deps.escapeHtml(label)}</strong>
             <span>${deps.escapeHtml(name.toUpperCase())}</span>
           </span>
-          <span class="template-def-summary-icon" aria-hidden="true">⌄</span>
+          <span class="template-def-summary-icon" aria-hidden="true">${chevronDownIcon()}</span>
         </summary>
         <div class="template-def-body">
           <label>
@@ -2254,6 +2270,7 @@ export function createEditorRenderer(state: EditorRenderState, deps: EditorRende
         'data-field': 'block-custom-css',
       },
       ariaLabelPrefix: 'Component',
+      context: deps.resolveBaseComponent(block.schema.component) === 'grid' ? 'grid' : 'default',
     })}
         <label>
           <span>Tags</span>

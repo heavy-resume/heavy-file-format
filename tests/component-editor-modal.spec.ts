@@ -369,3 +369,53 @@ component_defs:
   await expect(page.locator('.component-editor-compact-button:visible')).toHaveCount(0);
   await expect(page.locator('[data-field="block-xref-target"]')).toBeVisible();
 });
+
+test('expected result: clicking Done on a text component inside the component editor modal commits and closes that text editor', async ({ page }) => {
+  test.setTimeout(5_000);
+  page.setDefaultTimeout(1_000);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Raw', exact: true }).click();
+  await page.locator('#rawEditor').fill(`---
+hvy_version: 0.1
+---
+
+<!--hvy: {"id":"modal-inner-done"}-->
+#! Modal inner done
+
+ <!--hvy:grid {"id":"outer-grid","gridColumns":3,"gridStackWidth":"never"}-->
+  <!--hvy:grid:0 {"id":"outer-first"}-->
+   <!--hvy:grid {"id":"inner-grid","gridColumns":2,"gridStackWidth":"never"}-->
+    <!--hvy:grid:0 {"id":"inner-first"}-->
+     <!--hvy:text {"id":"cell-text"}-->
+      Initial text
+    <!--hvy:grid:1 {"id":"inner-second"}-->
+     <!--hvy:text {}-->
+      Sibling
+  <!--hvy:grid:1 {"id":"outer-second"}-->
+   <!--hvy:text {}-->
+    Outer second
+  <!--hvy:grid:2 {"id":"outer-third"}-->
+   <!--hvy:text {}-->
+    Outer third
+`);
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await page.getByRole('button', { name: 'Basic', exact: true }).click();
+  await page.getByRole('button', { name: 'Phone 390' }).click();
+  await page.locator('.editor-block-passive', { hasText: 'Initial text' }).last().click();
+  await page.locator('.editor-block-passive', { hasText: 'Outer second' }).last().dispatchEvent('click');
+
+  await page.getByRole('button', { name: 'Edit grid' }).click();
+  const modal = page.getByRole('dialog', { name: 'Edit grid' });
+  await expect(modal).toBeVisible();
+
+  const innerTextBlock = modal.locator('.editor-block[data-active-editor-block="true"]');
+  await expect(innerTextBlock).toBeVisible();
+  const innerDoneButton = innerTextBlock.locator('.editor-block-done-button');
+  await expect(innerDoneButton).toBeVisible();
+
+  await innerDoneButton.click();
+
+  await expect(modal).toBeVisible();
+  await expect(modal.locator('.editor-block[data-active-editor-block="true"]')).toHaveCount(0);
+  await expect(modal.locator('.editor-block-passive', { hasText: 'Initial text' })).toBeVisible();
+});

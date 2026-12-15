@@ -1,8 +1,9 @@
-import { state, getRenderApp } from '../../state';
-import { markActiveEditorBlockAsNew, resolveBlockContext, setActiveEditorBlock } from '../../block-ops';
+import { state, getRefreshEditorBlock, getRefreshReaderPanels, getRenderApp } from '../../state';
+import { findBlockByIds, getEditorTopLevelBlockId, markActiveEditorBlockAsNew, resolveBlockContext, setActiveEditorBlock } from '../../block-ops';
 import { createEmptyBlock, ensureGridItems } from '../../document-factory';
 import { createGridItem } from '../../grid-ops';
 import { recordHistory } from '../../history';
+import { getReusableNameFromSectionKey } from '../../component-defs';
 import { syncReusableTemplateForBlock } from '../../reusable';
 import { moveItem } from '../../utils';
 import { configurePluginBlock } from '../../plugins/plugin-block';
@@ -95,8 +96,43 @@ const adjustGridColumns: ActionHandler = ({ actionButton }) => {
   field.querySelector<HTMLButtonElement>('[data-grid-columns-delta="-1"]')?.toggleAttribute('disabled', next <= minimum);
 };
 
+const insertGridRow: ActionHandler = ({ actionButton, sectionKey, blockId }) => {
+  if (!blockId) {
+    return;
+  }
+  const block = resolveBlockContext(actionButton)?.block ?? findBlockByIds(sectionKey, blockId);
+  const isReusableDefinitionEditor = Boolean(getReusableNameFromSectionKey(sectionKey));
+  if (!block || (block.schema.lock && !isReusableDefinitionEditor)) {
+    return;
+  }
+  ensureGridItems(block.schema);
+  const columns = Math.max(1, Math.min(6, block.schema.gridColumns || 1));
+  const rawIndex = Number.parseInt(actionButton.dataset.gridRowInsertIndex ?? '', 10);
+  const insertIndex = Number.isFinite(rawIndex)
+    ? Math.max(0, Math.min(block.schema.gridItems.length, rawIndex))
+    : block.schema.gridItems.length;
+  recordHistory();
+  const newItems = Array.from({ length: columns }, (_, offset) => {
+    const item = createGridItem(insertIndex + offset, columns, (c, _s) => createEmptyBlock(c, true));
+    item.block = createEmptyBlock('container', false, state.document.meta);
+    return item;
+  });
+  block.schema.gridItems.splice(insertIndex, 0, ...newItems);
+  syncReusableTemplateForBlock(sectionKey, block.id);
+  const firstNewBlock = newItems[0]?.block;
+  if (firstNewBlock) {
+    setActiveEditorBlock(sectionKey, firstNewBlock.id);
+  }
+  getRefreshReaderPanels()();
+  const refreshBlockId = getEditorTopLevelBlockId(sectionKey, block.id);
+  if (!getRefreshEditorBlock()(sectionKey, refreshBlockId)) {
+    getRenderApp()();
+  }
+};
+
 export const gridActions: Record<string, ActionHandler> = {
   'add-grid-item': addGridItem,
+  'insert-grid-row': insertGridRow,
   'remove-grid-item': removeGridItem,
   'move-grid-item-up': moveGridItem(-1),
   'move-grid-item-down': moveGridItem(1),

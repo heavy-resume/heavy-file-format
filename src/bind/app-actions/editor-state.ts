@@ -191,14 +191,14 @@ const deactivateBlock: AppActionHandler = ({ app, actionButton, event, sectionKe
     state.pendingEditorDeactivation = deactivationAnchor;
     state.activeEditorBlockReturnScroll = null;
   }
-  if (result === 'removed' || sortValuesChanged) {
+  if (splitBlocks || result === 'removed' || sortValuesChanged) {
     getRefreshReaderPanels()();
   }
   const refreshedEditorSurface = (aiSectionHost === sectionKey
     && state.aiEditorHostSectionKey !== aiSectionHost
     && getRefreshReaderSection()(app, sectionKey))
     || (result !== 'removed' && getRefreshEditorBlock()(sectionKey, refreshBlockId, {
-      replacementBlocks: splitBlocks ?? undefined,
+      replacementBlocks: refreshBlockId === blockId ? (splitBlocks ?? undefined) : undefined,
     }))
     || getRefreshEditorSection()(sectionKey);
   if (!refreshedEditorSurface) {

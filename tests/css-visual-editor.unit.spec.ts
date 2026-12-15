@@ -98,6 +98,34 @@ describe('css visual editor model', () => {
     expect(afterClearSpacing).toBe('color: #112233; transform: scale(1.01);');
   });
 
+  it('expected result: parses and updates alignment properties in the layout category', () => {
+    const before = 'align-items: center; align-self: end; justify-self: start;';
+    const parsed = parseCssVisualState(before);
+    expect(parsed['align-items']).toBe('center');
+    expect(parsed['align-self']).toBe('end');
+    expect(parsed['justify-self']).toBe('start');
+    expect(getCssVisualCategoryCounts(parsed).layout).toBe(3);
+
+    const updated = updateCssVisualProperty(before, 'align-self', 'center');
+    expect(updated).toBe('align-items: center; align-self: center; justify-self: start;');
+    expect(clearCssVisualCategory(updated, 'layout')).toBe('');
+  });
+
+  it('expected result: parses and collapses vertical and horizontal gap declarations', () => {
+    const parsedShorthand = parseCssVisualState('gap: 0.5rem 0.9rem;');
+    expect(parsedShorthand['row-gap']).toBe('0.5rem');
+    expect(parsedShorthand['column-gap']).toBe('0.9rem');
+
+    const singleAxis = updateCssVisualProperty('', 'row-gap', '0.4rem');
+    expect(singleAxis).toBe('row-gap: 0.4rem;');
+
+    const bothDifferent = updateCssVisualProperty(singleAxis, 'column-gap', '1.25rem');
+    expect(bothDifferent).toBe('row-gap: 0.4rem; column-gap: 1.25rem;');
+
+    const bothEqual = updateCssVisualProperty(bothDifferent, 'row-gap', '1.25rem');
+    expect(bothEqual).toBe('gap: 1.25rem;');
+  });
+
   it('expected result: resolves hex and rgb colors for native color pickers', () => {
     expect(resolveHexColorForPicker('#abc')).toBe('#aabbcc');
     expect(resolveHexColorForPicker('#123456')).toBe('#123456');

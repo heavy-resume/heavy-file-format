@@ -301,7 +301,7 @@ export function bindInputBlock(app: HTMLElement): void {
       return;
     }
 
-    if (field === 'meta-section-default-css' && target instanceof HTMLInputElement) {
+    if (field === 'meta-section-default-css' && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
       recordHistory('meta:section-default-css');
       const existingDefaults = state.document.meta.section_defaults;
       const sectionDefaults = existingDefaults && typeof existingDefaults === 'object' && !Array.isArray(existingDefaults)

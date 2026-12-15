@@ -11,12 +11,13 @@ export function splitTextParagraphsOnCommit(
   document: VisualDocument,
   sectionKey: string,
   blockId: string,
-  editable: HTMLElement
+  editable: HTMLElement,
+  rootBlocks?: VisualBlock[] | null
 ): VisualBlock[] | null {
-  const section = findSectionByKey(document.sections, sectionKey);
-  if (!section) return null;
-  const location = findSplittableBlockLocation(section.blocks, blockId);
-  const block = location?.container[location.index];
+  const blocks = rootBlocks ?? findSectionByKey(document.sections, sectionKey)?.blocks;
+  if (!blocks) return null;
+  const location = findSplittableBlockLocation(blocks, blockId);
+  const block = location?.block;
   if (!location || !block || resolveBaseComponentFromMeta(block.schema.component, document.meta) !== 'text') {
     return null;
   }
@@ -74,11 +75,14 @@ export function splitTextParagraphsOnCommit(
     return next;
   });
 
-  location.container.splice(location.index, 1, ...splitBlocks);
-  if (location.directSectionBlock) {
-    const lastId = splitBlocks.at(-1)?.id;
-    if (lastId) {
-    }
+  if (location.kind === 'list') {
+    location.container.splice(location.index, 1, ...splitBlocks);
+  } else {
+    const wrapper = createEmptyBlock('container', true, document.meta);
+    wrapper.schema.css = 'margin: 0;';
+    wrapper.schema.align = block.schema.align;
+    wrapper.schema.containerBlocks = splitBlocks;
+    location.replaceWith(wrapper);
   }
   return splitBlocks;
 }
@@ -107,26 +111,74 @@ function copySplitPresentation(source: VisualBlock, target: VisualBlock): void {
   target.schema.showCopy = source.schema.showCopy;
 }
 
+type SplittableBlockLocation =
+  | {
+    kind: 'list';
+    container: VisualBlock[];
+    index: number;
+    block: VisualBlock;
+  }
+  | {
+    kind: 'single-slot';
+    block: VisualBlock;
+    replaceWith: (replacement: VisualBlock) => void;
+  };
+
 function findSplittableBlockLocation(
   blocks: VisualBlock[],
   blockId: string,
-  directSectionBlock = true,
   seen = new Set<VisualBlock>()
-): { container: VisualBlock[]; index: number; directSectionBlock: boolean } | null {
+): SplittableBlockLocation | null {
   const index = blocks.findIndex((block) => block.id === blockId);
-  if (index >= 0) return { container: blocks, index, directSectionBlock };
+  if (index >= 0) return { kind: 'list', container: blocks, index, block: blocks[index]! };
   for (const block of blocks) {
-    if (seen.has(block)) continue;
-    seen.add(block);
-    for (const children of [
-      block.schema.containerBlocks ?? [],
-      block.schema.componentListBlocks ?? [],
-      block.schema.expandableStubBlocks?.children ?? [],
-      block.schema.expandableContentBlocks?.children ?? [],
-    ]) {
-      const nested = findSplittableBlockLocation(children, blockId, false, seen);
-      if (nested) return nested;
+    const nested = findSplittableBlockLocationInBlock(block, blockId, seen);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function findSplittableBlockLocationInBlock(
+  block: VisualBlock,
+  blockId: string,
+  seen: Set<VisualBlock>
+): SplittableBlockLocation | null {
+  if (seen.has(block)) return null;
+  seen.add(block);
+  for (const children of [
+    block.schema.containerBlocks ?? [],
+    block.schema.componentListBlocks ?? [],
+    block.schema.expandableStubBlocks?.children ?? [],
+    block.schema.expandableContentBlocks?.children ?? [],
+  ]) {
+    const nested = findSplittableBlockLocation(children, blockId, seen);
+    if (nested) return nested;
+  }
+  for (const item of block.schema.gridItems ?? []) {
+    if (item.block.id === blockId) {
+      return {
+        kind: 'single-slot',
+        block: item.block,
+        replaceWith: (replacement) => {
+          item.block = replacement;
+        },
+      };
     }
+    const nested = findSplittableBlockLocationInBlock(item.block, blockId, seen);
+    if (nested) return nested;
+  }
+  if (block.schema.encryptedBlock) {
+    if (block.schema.encryptedBlock.id === blockId) {
+      return {
+        kind: 'single-slot',
+        block: block.schema.encryptedBlock,
+        replaceWith: (replacement) => {
+          block.schema.encryptedBlock = replacement;
+        },
+      };
+    }
+    const nested = findSplittableBlockLocationInBlock(block.schema.encryptedBlock, blockId, seen);
+    if (nested) return nested;
   }
   return null;
 }

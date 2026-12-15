@@ -141,12 +141,17 @@ function syncController(app: HTMLElement, controller: ComponentEditorModalContro
   }
   controller.contexts = controller.contexts.filter((context) => openEditorIds.has(contextKey(context)));
   const currentContext = controller.contexts.at(-1);
-  if (!currentContext || !findGate(app, currentContext)) {
+  const currentGate = currentContext ? findGate(app, currentContext) : null;
+  if (!currentContext || !currentGate) {
     closeModal(controller);
     return;
   }
-  if (!app.querySelector('.component-editor-modal-root')) {
-    controller.layers = [];
+  const hasModalRoot = Boolean(app.querySelector('.component-editor-modal-root'));
+  const activeLayer = controller.layers.at(-1);
+  if (!hasModalRoot || !activeLayer || activeLayer.gate !== currentGate || !activeLayer.gate.isConnected) {
+    if (!hasModalRoot) {
+      controller.layers = [];
+    }
     showContext(app, controller, controller.contexts.length - 1);
   }
 }

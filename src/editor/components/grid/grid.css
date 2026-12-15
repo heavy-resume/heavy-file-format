@@ -5,6 +5,86 @@
   margin: 0.5rem 0;
 }
 
+.hvy-document .grid-fields.has-row-insert-gutters,
+.hvy-document .editor-grid-passive-preview.has-row-insert-gutters {
+  row-gap: 0;
+}
+
+.hvy-document .grid-row-insert-gutter {
+  grid-column: 1 / -1;
+  position: relative;
+  min-height: 0.6rem;
+}
+
+.hvy-document .editor-grid-passive-preview > .grid-row-insert-gutter {
+  min-height: 0.5rem;
+}
+
+.hvy-document .grid-row-insert-gutter::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--hvy-focus) 65%, transparent);
+  transform: translateY(-50%) scaleX(0.98);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 130ms ease, transform 160ms ease;
+}
+
+.hvy-document .grid-row-insert-gutter:hover::before,
+.hvy-document .grid-row-insert-gutter:has(.grid-row-insert-button:focus-visible)::before {
+  opacity: 1;
+  transform: translateY(-50%) scaleX(1);
+}
+
+.hvy-document .grid-row-insert-button {
+  position: absolute;
+  z-index: 7;
+  top: 50%;
+  left: 0;
+  width: 1.65rem;
+  height: 1.65rem;
+  padding: 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--hvy-focus) 72%, var(--hvy-border));
+  border-radius: 999px;
+  background: var(--hvy-button-bg);
+  color: var(--hvy-button-text);
+  box-shadow: 0 0.3rem 0.8rem color-mix(in srgb, var(--hvy-shadow) 55%, transparent);
+  cursor: pointer;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.72);
+  transition: opacity 130ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+.hvy-document .grid-row-insert-button .hvy-ui-icon {
+  width: 100%;
+  height: 100%;
+}
+
+.hvy-document .grid-row-insert-gutter:hover .grid-row-insert-button,
+.hvy-document .grid-row-insert-button:focus-visible {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.hvy-document .grid-row-insert-button:hover,
+.hvy-document .grid-row-insert-button:focus-visible {
+  box-shadow:
+    0 0 0 3px var(--hvy-focus-glow),
+    0 0.4rem 1rem color-mix(in srgb, var(--hvy-shadow) 65%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hvy-document .grid-row-insert-gutter::before,
+  .hvy-document .grid-row-insert-button {
+    transition: none;
+  }
+}
+
 .hvy-document .grid-field-row {
   border: 1px dashed var(--hvy-ghost-border, var(--hvy-border-input));
   border-radius: 8px;
@@ -81,7 +161,7 @@
   box-shadow: 0 12px 28px var(--hvy-shadow);
 }
 
-.hvy-document .grid-field-row:first-child .grid-cell-meta-body {
+.hvy-document .grid-field-row:nth-child(1 of .grid-field-row) .grid-cell-meta-body {
   right: auto;
   left: 0;
 }
@@ -297,6 +377,11 @@
   .hvy-document .reader-grid-layout:not(.has-custom-grid-stack):not(.grid-stack-never),
 .hvy-document .grid-fields:not(.has-custom-grid-stack):not(.grid-stack-never) {
     grid-template-columns: 1fr !important;
+  }
+
+  .hvy-document .grid-fields.has-row-insert-gutters:not(.has-custom-grid-stack):not(.grid-stack-never),
+  .hvy-document .editor-grid-passive-preview.has-row-insert-gutters:not(.has-custom-grid-stack):not(.grid-stack-never) {
+    row-gap: 0.45rem;
   }
 
   .hvy-document .reader-grid-layout:not(.has-custom-grid-stack):not(.grid-stack-never) > .reader-grid-cell {

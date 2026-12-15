@@ -210,6 +210,103 @@ hvy_version: 0.1
   expect(expectedResult).toEqual(['First paragraph', 'Second paragraph']);
 });
 
+test('expected result: Done splits text directly inside a grid cell without shifting other cells', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Raw', exact: true }).click();
+  await page.locator('#rawEditor').fill(`---
+hvy_version: 0.1
+---
+
+<!--hvy: {"id":"grid-section"}-->
+#! Grid section
+
+ <!--hvy:grid {"id":"fake-grid","gridColumns":2}-->
+  <!--hvy:grid:0 {"id":"left-cell"}-->
+   <!--hvy:text {"id":"left-text"}-->
+    Starting text
+  <!--hvy:grid:1 {"id":"right-cell"}-->
+   <!--hvy:text {"id":"right-text"}-->
+    Right column
+`);
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await page.getByRole('button', { name: 'Basic' }).click();
+  await page.locator('.editor-block-passive', { hasText: 'Starting text' }).last().click();
+
+  const activeBlock = page.locator('.editor-block[data-active-editor-block="true"]').last();
+  const editor = activeBlock.locator('.rich-editor[data-field="block-rich"]');
+  await editor.click();
+  await editor.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
+  await editor.press('Backspace');
+  await editor.type('First paragraph');
+  await editor.press('Enter');
+  await editor.press('Enter');
+  await editor.type('Second paragraph');
+  await activeBlock.getByRole('button', { name: 'Done', exact: true }).click();
+
+  await expect(page.locator('.editor-block-passive', { hasText: 'First paragraph' }).last()).toBeVisible();
+  await expect(page.locator('.editor-block-passive', { hasText: 'Second paragraph' }).last()).toBeVisible();
+  await expect(page.locator('.editor-block-passive', { hasText: 'Right column' }).last()).toBeVisible();
+
+  const expectedResult = await page.evaluate(async () => {
+    const { state } = await import('/src/state.ts');
+    const grid = state.document.sections[0]!.blocks[0]!;
+    return {
+      cellCount: grid.schema.gridItems.length,
+      leftCellKind: grid.schema.gridItems[0]!.block.schema.kind,
+      leftCellTexts: grid.schema.gridItems[0]!.block.schema.containerBlocks?.map((block) => block.text) ?? [],
+      rightCellText: grid.schema.gridItems[1]!.block.text,
+    };
+  });
+  expect(expectedResult).toEqual({
+    cellCount: 2,
+    leftCellKind: 'container',
+    leftCellTexts: ['First paragraph', 'Second paragraph'],
+    rightCellText: 'Right column',
+  });
+});
+
+test('expected result: Done splits text inside a container nested in a grid cell', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Raw', exact: true }).click();
+  await page.locator('#rawEditor').fill(`---
+hvy_version: 0.1
+---
+
+<!--hvy: {"id":"grid-nested-section"}-->
+#! Grid nested section
+
+ <!--hvy:grid {"id":"fake-grid","gridColumns":2}-->
+  <!--hvy:grid:0 {"id":"left-cell"}-->
+   <!--hvy:container {"id":"left-container"}-->
+    <!--hvy:text {"id":"left-text"}-->
+     Starting text
+`);
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await page.getByRole('button', { name: 'Basic' }).click();
+  await page.locator('.editor-block-passive', { hasText: 'Starting text' }).last().click();
+
+  const activeBlock = page.locator('.editor-block[data-active-editor-block="true"]').last();
+  const editor = activeBlock.locator('.rich-editor[data-field="block-rich"]');
+  await editor.click();
+  await editor.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
+  await editor.press('Backspace');
+  await editor.type('First paragraph');
+  await editor.press('Enter');
+  await editor.press('Enter');
+  await editor.type('Second paragraph');
+  await activeBlock.getByRole('button', { name: 'Done', exact: true }).click();
+
+  await expect(page.locator('.editor-block-passive', { hasText: 'First paragraph' }).last()).toBeVisible();
+  await expect(page.locator('.editor-block-passive', { hasText: 'Second paragraph' }).last()).toBeVisible();
+
+  const expectedResult = await page.evaluate(async () => {
+    const { state } = await import('/src/state.ts');
+    const grid = state.document.sections[0]!.blocks[0]!;
+    return grid.schema.gridItems[0]!.block.schema.containerBlocks.map((block) => block.text);
+  });
+  expect(expectedResult).toEqual(['First paragraph', 'Second paragraph']);
+});
+
 test('expected result: inserting text and pressing Done preserve editor scroll', async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 560 });
   await page.goto('/');

@@ -79,6 +79,8 @@ export interface HvyPdfExportOptions {
   contentView?: ReaderViewFilter;
   strategy?: HvyPdfExportStrategy;
   runPrepScript?: boolean;
+  /** Encrypts the PDF (AES-256) so it requires this password to open. */
+  password?: string;
 }
 
 export interface HvyPdfExportPromptTemplateVariable {
@@ -204,6 +206,8 @@ export interface HvyPdfMakeDocumentDefinition {
   defaultStyle?: Record<string, unknown>;
   images?: Record<string, string>;
   info?: Record<string, string>;
+  version?: string;
+  userPassword?: string;
   pageBreakBefore?: (currentNode: HvyPdfMakeNode, nodeContainer: HvyPdfMakeNodeContainer) => boolean;
 }
 

@@ -31,6 +31,26 @@ test('pdfmake backend produces a PDF blob for a strategy-filtered document', asy
   expect(expectedResult.size).toBeGreaterThan(1000);
 });
 
+test('password export encrypts with AES-256 instead of reusing the cached preview PDF', async () => {
+  const block = createEmptyBlock('text');
+  block.text = 'Confidential export.';
+  const section = createEmptySection('');
+  section.blocks = [block];
+  const document: VisualDocument = {
+    meta: { title: 'PDF Password' },
+    extension: '.hvy',
+    attachments: [],
+    sections: [section],
+  };
+
+  const previewPdf = await new Response(await getHvyPdfBlob(document)).text();
+  const passwordPdf = await new Response(await getHvyPdfBlob(document, { password: 'fake-password' })).text();
+
+  expect(previewPdf).not.toContain('/Encrypt');
+  expect(passwordPdf).toContain('/Encrypt');
+  expect(passwordPdf).toMatch(/\/Filter \/Standard[\s\S]*\/V 5/);
+});
+
 test('PDF doc definition renders component-list children as exportable content', () => {
   const firstItem = createEmptyBlock('text');
   firstItem.text = 'First repeated item.';

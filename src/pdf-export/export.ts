@@ -76,6 +76,11 @@ export async function getHvyPdfBlob(document: VisualDocument, options: HvyPdfExp
 
 async function generateHvyPdfBlob(document: VisualDocument, options: HvyPdfExportOptions): Promise<Blob> {
   const { docDefinition } = await preparePdfExport(document, options);
+  if (options.password) {
+    // PDF 1.7 extension level 3 selects AES-256; pdfkit's default version falls back to 40-bit RC4.
+    docDefinition.version = '1.7ext3';
+    docDefinition.userPassword = options.password;
+  }
   const pdfMake = await loadPdfMake();
   return new Promise((resolve, reject) => {
     const result = pdfMake.createPdf(docDefinition).getBlob(resolve);
@@ -194,5 +199,6 @@ function normalizePdfFilename(filename: string | undefined): string {
 function usesDefaultPreviewLayout(options: HvyPdfExportOptions): boolean {
   return options.contentView === undefined
     && options.strategy === undefined
-    && options.runPrepScript === undefined;
+    && options.runPrepScript === undefined
+    && !options.password;
 }

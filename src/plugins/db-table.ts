@@ -322,6 +322,34 @@ function stringifySqliteValue(value: unknown): string {
   return String(value);
 }
 
+export interface DocumentDatabaseQueryTable {
+  columns: string[];
+  rows: unknown[][];
+}
+
+export async function queryDocumentDatabaseTable(
+  document: VisualDocument,
+  sql: string
+): Promise<DocumentDatabaseQueryTable> {
+  const trimmed = String(sql ?? '').trim().replace(/;+\s*$/u, '');
+  if (trimmed.length === 0) {
+    throw new Error('SQL query must not be empty.');
+  }
+  const db = (await openDocumentDatabase(document)).current();
+  const statement = db.prepare(trimmed);
+  const columns = statement.getColumnNames();
+  const rows: unknown[][] = [];
+  try {
+    while (statement.step()) {
+      const row = statement.getAsObject() as Record<string, unknown>;
+      rows.push(columns.map((column) => row[column] ?? null));
+    }
+  } finally {
+    statement.free();
+  }
+  return { columns, rows };
+}
+
 export async function getDocumentDbTableObjectNames(document: VisualDocument): Promise<string[]> {
   const attachment = getAttachment(document, DB_ATTACHMENT_ID);
   if (!attachment || attachment.bytes.length === 0) {

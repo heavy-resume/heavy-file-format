@@ -72,22 +72,12 @@ async function buildBundledRunner() {
     import { createHvyAgentTools } from './src/agent-tools.ts';
     import { materializePreparedEmbeddingAttachments } from './src/chat/embedding-context.ts';
     import { walkHvyDocument } from './src/search/hvy-document-walk.ts';
-    import { deserializeDocument, deserializeDocumentBytesWithDiagnostics, serializeDocument, serializeDocumentBytes } from './src/serialization.ts';
-
-    const HVY_TAIL_SENTINEL = '--HVY-TAIL--';
-    const encoder = new TextEncoder();
-    const decoder = new TextDecoder();
+    import { deserializeDocumentBytesWithDiagnostics, serializeDocumentBytes } from './src/serialization.ts';
 
     export async function runHvyCliOnFile(request) {
       const filePath = request.filePath;
       const commands = request.commands;
-      const extension = extname(filePath).toLowerCase();
-      if (!['.hvy', '.thvy', '.phvy', '.md', '.markdown'].includes(extension)) {
-        throw new Error('Expected .hvy, .thvy, .phvy, .md, or .markdown input.');
-      }
-      const documentExtension = extension === '.markdown' ? '.md' : extension;
-      const source = splitEditableHvyBytes(readFileSync(filePath));
-      const document = deserializeDocument(source.text, documentExtension);
+      const document = readDocumentWithAttachments(filePath);
       const session = createHvyCliSession();
       session.cwd = request.cwd || '/';
       const results = [];
@@ -105,7 +95,7 @@ async function buildBundledRunner() {
       }
 
       if (mutated) {
-        writeFileSync(filePath, appendOpaqueTailBytes(serializeDocument(document), source.tailBytes));
+        writeFileSync(filePath, serializeDocumentBytes(document));
       }
 
       return {
@@ -135,16 +125,16 @@ async function buildBundledRunner() {
     }
 
     export function applyHvyPatchOnFile(request) {
-      const source = readDocument(request.filePath);
-      const result = createHvyAgentTools({ document: source.document }).applyPatch(request.patch);
+      const document = readDocumentWithAttachments(request.filePath);
+      const result = createHvyAgentTools({ document }).applyPatch(request.patch);
       if (result.appliedFileCount > 0) {
-        writeFileSync(request.filePath, appendOpaqueTailBytes(serializeDocument(source.document), source.tailBytes));
+        writeFileSync(request.filePath, serializeDocumentBytes(document));
       }
       return result;
     }
 
     export function walkHvyFile(request) {
-      const { document } = readDocument(request.filePath);
+      const document = readDocumentWithAttachments(request.filePath);
       return walkHvyDocument({
         document,
         limit: request.limit,
@@ -243,19 +233,6 @@ async function buildBundledRunner() {
       };
     }
 
-    function readDocument(filePath) {
-      const extension = extname(filePath).toLowerCase();
-      if (!['.hvy', '.thvy', '.phvy', '.md', '.markdown'].includes(extension)) {
-        throw new Error('Expected .hvy, .thvy, .phvy, .md, or .markdown input.');
-      }
-      const documentExtension = extension === '.markdown' ? '.md' : extension;
-      const source = splitEditableHvyBytes(readFileSync(filePath));
-      return {
-        document: deserializeDocument(source.text, documentExtension),
-        tailBytes: source.tailBytes,
-      };
-    }
-
     function readDocumentWithAttachments(filePath) {
       const extension = extname(filePath).toLowerCase();
       if (!['.hvy', '.thvy', '.phvy', '.md', '.markdown'].includes(extension)) {
@@ -263,48 +240,6 @@ async function buildBundledRunner() {
       }
       const documentExtension = extension === '.markdown' ? '.md' : extension;
       return deserializeDocumentBytesWithDiagnostics(readFileSync(filePath), documentExtension).document;
-    }
-
-    function splitEditableHvyBytes(bytes) {
-      const normalized = decoder.decode(bytes).replace(/\\r\\n/g, '\\n');
-      const sentinelNeedle = \`\\n\${HVY_TAIL_SENTINEL}\\n\`;
-      const sentinelIndex = normalized.lastIndexOf(sentinelNeedle);
-      if (sentinelIndex < 0) {
-        return { text: decoder.decode(bytes), tailBytes: new Uint8Array() };
-      }
-
-      let directiveStart = sentinelIndex;
-      while (directiveStart > 0) {
-        const prevNewline = normalized.lastIndexOf('\\n', directiveStart - 1);
-        const lineStart = prevNewline + 1;
-        const candidate = normalized.slice(lineStart, directiveStart);
-        if (/^<!--hvy:tail\\s+\\{.*\\}\\s*-->$/.test(candidate)) {
-          directiveStart = prevNewline;
-        } else {
-          break;
-        }
-      }
-
-      if (directiveStart === sentinelIndex) {
-        return { text: decoder.decode(bytes), tailBytes: new Uint8Array() };
-      }
-
-      const text = normalized.slice(0, directiveStart);
-      const tailByteOffset = encoder.encode(normalized.slice(0, directiveStart)).length;
-      return { text, tailBytes: bytes.slice(tailByteOffset) };
-    }
-
-    function appendOpaqueTailBytes(serializedText, tailBytes) {
-      const text = tailBytes.length > 0
-        ? serializedText.replace(/\\n+$/, '')
-        : serializedText;
-      const textBytes = encoder.encode(text);
-      const separator = tailBytes.length > 0 && !text.endsWith('\\n') ? encoder.encode('\\n') : new Uint8Array();
-      const combined = new Uint8Array(textBytes.length + separator.length + tailBytes.length);
-      combined.set(textBytes, 0);
-      combined.set(separator, textBytes.length);
-      combined.set(tailBytes, textBytes.length + separator.length);
-      return combined;
     }
   `;
 

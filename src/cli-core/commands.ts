@@ -13,6 +13,7 @@ import {
   listDirectory,
   resolveVirtualEntry,
   resolveVirtualPath,
+  type HvyVirtualDirectory,
   type HvyVirtualEntry,
   type HvyVirtualEntrySink,
   type HvyVirtualFile,
@@ -669,23 +670,17 @@ async function commandDbTable(ctx: HvyCliCommandContext, args: string[]): Promis
     if (!sql) {
       throw new Error('db-table query: expected SQL');
     }
-    const runtime = await loadDbTableRuntime()
-      .then(({ createScriptingDbRuntime }) => createScriptingDbRuntime(document));
-    try {
-      const rows = runtime.api.query(sql);
-      const columns = collectQueryColumns(rows);
-      return {
-        output: [
-          `Executed query: ${sql}`,
-          `Returned rows: ${rows.length}`,
-          '',
-          columns.length === 0 ? '(no rows)' : formatQueryResultTable(columns, rows.map((row) => columns.map((column) => stringifyCliSqlValue(row[column])))),
-        ].join('\n'),
-        mutated: false,
-      };
-    } finally {
-      runtime.dispose();
-    }
+    const result = await loadDbTableRuntime()
+      .then(({ queryDocumentDatabaseTable }) => queryDocumentDatabaseTable(document, sql));
+    return {
+      output: [
+        `Executed query: ${sql}`,
+        `Returned rows: ${result.rows.length}`,
+        '',
+        formatSqlRows(result, '(no rows)'),
+      ].join('\n'),
+      mutated: false,
+    };
   }
   if (action === 'exec') {
     const sql = rest.join(' ').trim();
@@ -705,20 +700,15 @@ async function commandDbTable(ctx: HvyCliCommandContext, args: string[]): Promis
   }
   if (action === 'schema') {
     const name = rest.join(' ').trim();
-    const runtime = await loadDbTableRuntime()
-      .then(({ createScriptingDbRuntime }) => createScriptingDbRuntime(document));
-    try {
-      if (!name) {
-        const rows = runtime.api.query(
-          "SELECT type, name, sql FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name"
-        );
-        return { output: formatSqlRows(rows, '(no SQLite tables or views)'), mutated: false };
-      }
-      const rows = runtime.api.query(`PRAGMA table_info(${quoteIdentifier(name)})`);
-      return { output: formatSqlRows(rows, `No schema rows for ${name}`), mutated: false };
-    } finally {
-      runtime.dispose();
-    }
+    const sql = name
+      ? `PRAGMA table_info(${quoteIdentifier(name)})`
+      : "SELECT type, name, sql FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name";
+    const result = await loadDbTableRuntime()
+      .then(({ queryDocumentDatabaseTable }) => queryDocumentDatabaseTable(document, sql));
+    return {
+      output: formatSqlRows(result, name ? `No schema rows for ${name}` : '(no SQLite tables or views)'),
+      mutated: false,
+    };
   }
   if (action === 'presentation') {
     const [rawPath = '', rawJson] = rest;
@@ -755,21 +745,33 @@ async function commandDbTable(ctx: HvyCliCommandContext, args: string[]): Promis
 function commandLs(ctx: HvyCliCommandContext, args: string[]): string {
   const recursive = args.some((arg) => arg === '-R' || arg === '--recursive');
   const warnings = warnUnknownOptions('ls', args, ['-R', '--recursive']);
-  const rawTarget = args.find((arg) => !arg.startsWith('-')) ?? '.';
+  const rawTargets = args.filter((arg) => !arg.startsWith('-'));
+  if (rawTargets.length <= 1) {
+    return withWarnings(listVirtualPath(ctx, rawTargets[0] ?? '.', recursive), warnings);
+  }
+  return withWarnings(
+    rawTargets
+      .map((rawTarget) => `${resolveVirtualPath(ctx.fs, ctx.cwd, rawTarget)}:\n${listVirtualPath(ctx, rawTarget, recursive)}`)
+      .join('\n\n'),
+    warnings
+  );
+}
+
+function listVirtualPath(ctx: HvyCliCommandContext, rawTarget: string, recursive: boolean): string {
   const target = resolveVirtualPath(ctx.fs, ctx.cwd, rawTarget);
   if (hasGlobPattern(rawTarget)) {
     const matches = expandVirtualPathGlob(ctx.fs, target);
     if (matches.length === 0) {
       throw new Error(formatMissingPathMessage(ctx.fs, ctx.cwd, target, `ls: no such file or directory: ${target}`));
     }
-    return withWarnings(matches.map((entry) => formatEntry(ctx.fs, entry)).join('\n'), warnings);
+    return matches.map((entry) => formatEntry(ctx.fs, entry)).join('\n');
   }
   const entry = ctx.fs.entries.get(target);
   if (!entry) {
     throw new Error(formatMissingPathMessage(ctx.fs, ctx.cwd, target, `ls: no such file or directory: ${target}`));
   }
   if (entry.kind === 'file') {
-    return withWarnings(formatEntry(ctx.fs, entry), warnings);
+    return formatEntry(ctx.fs, entry);
   }
   if (recursive) {
     // Walk directories in listing order so the output depends on the document, not on how the entries were built.
@@ -779,19 +781,16 @@ function commandLs(ctx: HvyCliCommandContext, args: string[]): string {
       for (const childPath of ctx.fs.entries.listChildPaths(path)) visit(childPath);
     };
     visit(target);
-    return withWarnings(paths.join('\n'), warnings);
+    return paths.join('\n');
   }
   const listing = [
     'type name [editable] | description | preview',
     listDirectory(ctx.fs, target).map((candidate) => formatEntry(ctx.fs, candidate)).join('\n'),
   ].filter((part) => part.trim().length > 0).join('\n');
-  return withWarnings(
-    [
-      listing,
-      formatLsTargetDescription(ctx, target),
-    ].filter((part) => part.trim().length > 0).join('\n\n'),
-    warnings
-  );
+  return [
+    listing,
+    formatLsTargetDescription(ctx, target),
+  ].filter((part) => part.trim().length > 0).join('\n\n');
 }
 
 function hasGlobPattern(path: string): boolean {
@@ -1445,60 +1444,63 @@ function commandHvyPreview(ctx: HvyCliCommandContext, args: string[]): string {
   if (args.length !== 1) {
     throw new Error('hvy preview: expected PATH');
   }
-  const componentDirectory = componentDirectoryForReadableTarget(ctx, args[0] ?? '');
-  if (!componentDirectory) {
-    throw new Error(formatMissingPathMessage(ctx.fs, ctx.cwd, args[0] ?? '', `hvy preview: no component found at ${args[0] ?? ''}`, 'dir'));
+  const previewDirectory = previewDirectoryForReadableTarget(ctx, args[0] ?? '');
+  if (!previewDirectory) {
+    throw new Error(formatMissingPathMessage(ctx.fs, ctx.cwd, args[0] ?? '', `hvy preview: no section or component found at ${args[0] ?? ''}`, 'dir'));
   }
-  return formatComponentRawPreview(ctx, componentDirectory);
+  return formatRawHvyPreviewForDirectory(ctx, previewDirectory);
 }
 
-function componentDirectoryForReadableTarget(ctx: HvyCliCommandContext, path: string, readablePath?: string): string {
+function previewDirectoryForReadableTarget(ctx: HvyCliCommandContext, path: string, readablePath?: string): HvyVirtualDirectory | null {
   const normalized = resolveVirtualPath(ctx.fs, ctx.cwd, path);
   const entry = ctx.fs.entries.get(normalized);
   if (entry?.kind === 'dir') {
-    return findComponentDirectoryAtOrAbove(ctx.fs, normalized);
+    return findPreviewDirectoryAtOrAbove(ctx.fs, normalized);
   }
   const filePath = readablePath ?? resolveReadablePath(ctx.fs, ctx.cwd, path);
-  const owningComponentDirectory = findComponentDirectoryAtOrAbove(ctx.fs, filePath.replace(/\/[^/]+$/, '') || '/');
-  if (owningComponentDirectory) {
-    return owningComponentDirectory;
+  const owningDirectory = findPreviewDirectoryAtOrAbove(ctx.fs, filePath.replace(/\/[^/]+$/, '') || '/');
+  if (owningDirectory) {
+    return owningDirectory;
   }
   const parent = filePath.replace(/\/[^/]+$/, '') || '/';
   const componentName = inferComponentNameForDirectory(ctx.fs, parent);
   const fileName = filePath.split('/').pop() ?? '';
-  return componentName && fileName === `${componentName}.txt` ? parent : '';
+  const parentEntry = ctx.fs.entries.get(parent);
+  return componentName && fileName === `${componentName}.txt` && parentEntry?.kind === 'dir' ? parentEntry : null;
 }
 
-function findComponentDirectoryAtOrAbove(fs: HvyVirtualFileSystem, path: string): string {
+/** The nearest directory at or above `path` that shows a section or a component; structural directories inside a component resolve to that component. */
+function findPreviewDirectoryAtOrAbove(fs: HvyVirtualFileSystem, path: string): HvyVirtualDirectory | null {
   let current = path;
   while (current && current !== '/' && current !== '/body' && current !== '/attachments') {
-    if (fs.entries.get(current)?.kind === 'dir' && inferComponentNameForDirectory(fs, current)) {
-      return current;
+    const entry = fs.entries.get(current);
+    if (entry?.kind === 'dir' && (entry.section || (entry.block && inferComponentNameForDirectory(fs, current)))) {
+      return entry;
     }
     current = current.replace(/\/[^/]+$/, '') || '/';
   }
-  return '';
+  return null;
 }
 
-function formatComponentRawPreview(ctx: HvyCliCommandContext, directoryPath: string): string {
-  const block = findBlockForVirtualDirectory(ctx.document, directoryPath, ctx.pathNaming);
-  if (!block) {
-    return '';
-  }
-  const fragment = serializeBlockFragment(block, ctx.document.meta);
+function formatRawHvyPreviewForDirectory(ctx: HvyCliCommandContext, directory: HvyVirtualDirectory): string {
+  const directoryPath = directory.path;
+  const block = directory.block;
+  const section = directory.section;
+  const kindLabel = block ? 'Component' : 'Section';
+  const fragment = block
+    ? serializeBlockFragment(block, ctx.document.meta)
+    : section ? serializeSectionFragment(section, ctx.document.meta) : '';
   const lines = fragment.split('\n');
-  const visualDescription = formatPluginVisualDescriptionForAgent(
-    getPluginVisualDescription(ctx.document, block)
-  );
+  const visualDescription = block
+    ? formatPluginVisualDescriptionForAgent(getPluginVisualDescription(ctx.document, block))
+    : '';
   if (lines.length > COMPONENT_PREVIEW_MAX_LINES) {
-    const componentId = block.schema.id.trim();
-    const command = componentId
-      ? `hvy request_structure ${componentId} --describe`
-      : `hvy request_structure ${directoryPath} --describe`;
+    const targetId = (block ? block.schema.id : section?.customId ?? '').trim();
+    const command = `hvy request_structure ${targetId || directoryPath} --describe`;
     const structureLines = formatHvyRequestStructureForDirectory(ctx.document, ctx.fs, directoryPath, { describe: true }).split('\n');
     return [
       `Preview command: ${command}`,
-      `Component preview switched to request_structure because raw HVY is ${lines.length} lines.`,
+      `${kindLabel} preview switched to request_structure because raw HVY is ${lines.length} lines.`,
       ...structureLines.slice(0, COMPONENT_PREVIEW_MAX_LINES),
       ...(structureLines.length > COMPONENT_PREVIEW_MAX_LINES ? [`... ${structureLines.length - COMPONENT_PREVIEW_MAX_LINES} more lines`] : []),
       ...(visualDescription ? ['', visualDescription] : []),
@@ -1506,7 +1508,7 @@ function formatComponentRawPreview(ctx: HvyCliCommandContext, directoryPath: str
   }
   return [
     `Preview command: hvy preview ${directoryPath}`,
-    `Component preview (raw HVY, first ${COMPONENT_PREVIEW_MAX_LINES} lines):`,
+    `${kindLabel} preview (raw HVY, first ${COMPONENT_PREVIEW_MAX_LINES} lines):`,
     ...lines,
     ...(visualDescription ? ['', visualDescription] : []),
   ].join('\n');
@@ -1644,27 +1646,29 @@ function commandRg(ctx: { fs: HvyVirtualFileSystem; cwd: string }, args: string[
   if (!parsed.pattern) {
     throw new Error('rg: missing search pattern');
   }
-  const root = resolveVirtualPath(ctx.fs, ctx.cwd, parsed.path);
   const regex = new RegExp(normalizeRgPattern(parsed.pattern), parsed.ignoreCase ? 'i' : '');
-  const includeRegexes = parsed.includeGlobs.map(globToRegExp);
+  const matchesFileGlobs = createFileGlobFilter(parsed.fileGlobs);
   const lines: string[] = [];
   const matchingFiles = new Set<string>();
-  for (const [, entry] of [...ctx.fs.entries.entriesUnder(root)].sort(([left], [right]) => left.localeCompare(right))) {
-    if (entry.kind !== 'file') {
-      continue;
+  for (const rawRoot of expandVirtualPathOperands(ctx.fs, ctx.cwd, parsed.paths)) {
+    const root = resolveVirtualPath(ctx.fs, ctx.cwd, rawRoot);
+    if (!ctx.fs.entries.get(root)) {
+      throw new Error(formatMissingPathMessage(ctx.fs, ctx.cwd, rawRoot, `rg: no such file or directory: ${root}`));
     }
-    if (!isSearchVisibleFile(entry.path, root)) {
-      continue;
-    }
-    if (includeRegexes.length > 0 && !includeRegexes.some((regex) => regex.test(entry.path.split('/').pop() ?? ''))) {
-      continue;
-    }
-    entry.read().split('\n').forEach((line, index) => {
-      if (regex.test(line)) {
-        matchingFiles.add(entry.path);
-        lines.push(`${entry.path}:${index + 1}:${line}`);
+    for (const [, entry] of [...ctx.fs.entries.entriesUnder(root)].sort(([left], [right]) => left.localeCompare(right))) {
+      if (entry.kind !== 'file' || matchingFiles.has(entry.path)) {
+        continue;
       }
-    });
+      if (!isSearchVisibleFile(entry.path, root) || !matchesFileGlobs(entry.path)) {
+        continue;
+      }
+      entry.read().split('\n').forEach((line, index) => {
+        if (regex.test(line)) {
+          matchingFiles.add(entry.path);
+          lines.push(`${entry.path}:${index + 1}:${line}`);
+        }
+      });
+    }
   }
   return withWarnings((parsed.filesWithMatches ? [...matchingFiles] : lines).join('\n'), parsed.warnings);
 }
@@ -2766,12 +2770,17 @@ function formatMissingPathMessage(
   message: string,
   kind?: HvyVirtualEntry['kind']
 ): string {
+  const existing = fs.entries.get(resolveVirtualPath(fs, cwd, rawPath));
+  const existingNote = existing
+    ? [`${existing.path} exists, but this command cannot use it (${existing.kind === 'dir' ? 'directory' : 'file'}).`]
+    : [];
   const suggestions = suggestVirtualPaths(fs, cwd, rawPath, kind);
   if (suggestions.length === 0) {
-    return message;
+    return [message, ...existingNote].join('\n');
   }
   return [
     message,
+    ...existingNote,
     'Did you mean?',
     ...suggestions.map((suggestion) => `  ${suggestion}`),
   ].join('\n');
@@ -2788,6 +2797,7 @@ function suggestVirtualPaths(
   const basename = normalized.split('/').filter(Boolean).at(-1) ?? '';
   const candidates = [...fs.entries.values()]
     .filter((entry) => !kind || entry.kind === kind)
+    .filter((entry) => entry.path !== normalized)
     .filter((entry) => entry.path !== '/' && entry.path !== '/body' && entry.path !== '/attachments')
     .map((entry) => ({ entry, score: scorePathSuggestion(normalized, basename, entry.path) }))
     .sort((left, right) => left.score - right.score || left.entry.path.localeCompare(right.entry.path))
@@ -3040,25 +3050,30 @@ function expandFindExecCommand(command: string[], paths: string[]): string[] {
 
 function parseRgArgs(args: string[]): {
   pattern: string;
-  path: string;
+  paths: string[];
   ignoreCase: boolean;
   filesWithMatches: boolean;
-  includeGlobs: string[];
+  fileGlobs: HvyFileGlobs;
   warnings: string[];
 } {
   const parsed = parseCliFlags(args, {
     command: 'rg',
     booleanShort: ['i', 'n', 'l', 'r', 'R', 'S'],
     booleanLong: ['ignore-case', 'line-number', 'hidden', 'no-messages', 'no-ignore', 'files-with-matches', 'list-files'],
-    valueLong: ['include'],
+    valueShort: ['g'],
+    valueLong: ['include', 'glob'],
   });
+  const ripgrepGlobs = [...(parsed.values.get('g') ?? []), ...(parsed.values.get('glob') ?? [])];
 
   return {
     pattern: parsed.positionals[0] ?? '',
-    path: parsed.positionals[1] ?? '.',
+    paths: parsed.positionals.length > 1 ? parsed.positionals.slice(1) : ['.'],
     ignoreCase: parsed.flags.has('i') || parsed.flags.has('ignore-case'),
     filesWithMatches: parsed.flags.has('l') || parsed.flags.has('files-with-matches') || parsed.flags.has('list-files'),
-    includeGlobs: parsed.values.get('include') ?? [],
+    fileGlobs: {
+      include: [...(parsed.values.get('include') ?? []), ...ripgrepGlobs.filter((glob) => !glob.startsWith('!'))],
+      exclude: ripgrepGlobs.filter((glob) => glob.startsWith('!')).map((glob) => glob.slice(1)),
+    },
     warnings: parsed.warnings,
   };
 }
@@ -3073,6 +3088,7 @@ function commandGrep(ctx: HvyCliCommandContext, args: string[]): string {
     throw new Error('grep: missing search pattern');
   }
   const regex = new RegExp(normalizeRgPattern(parsed.pattern), parsed.ignoreCase ? 'i' : '');
+  const matchesFileGlobs = createFileGlobFilter(parsed.fileGlobs);
   const lines: string[] = [];
   const matchingFiles = new Set<string>();
   const roots = parsed.paths.length > 0 ? parsed.paths : ['.'];
@@ -3089,7 +3105,7 @@ function commandGrep(ctx: HvyCliCommandContext, args: string[]): string {
         : [...ctx.fs.entries.entriesUnder(root)]
           .map(([, candidate]) => candidate)
           .filter((candidate): candidate is HvyVirtualFile =>
-            candidate.kind === 'file' && isSearchVisibleFile(candidate.path, root));
+            candidate.kind === 'file' && isSearchVisibleFile(candidate.path, root) && matchesFileGlobs(candidate.path));
     });
     for (const candidate of candidates.sort((left, right) => left.path.localeCompare(right.path))) {
       candidate.read().split('\n').forEach((line, index) => {
@@ -3127,11 +3143,13 @@ function parseGrepArgs(args: string[]): {
   ignoreCase: boolean;
   invert: boolean;
   filesWithMatches: boolean;
+  fileGlobs: HvyFileGlobs;
   warnings: string[];
 } {
   const parsed = parseCliFlags(args, {
     command: 'grep',
     booleanShort: ['i', 'v', 'l', 'R', 'r', 'I'],
+    valueLong: ['include', 'exclude'],
   });
   return {
     pattern: parsed.positionals[0] ?? '',
@@ -3139,6 +3157,10 @@ function parseGrepArgs(args: string[]): {
     ignoreCase: parsed.flags.has('i'),
     invert: parsed.flags.has('v'),
     filesWithMatches: parsed.flags.has('l'),
+    fileGlobs: {
+      include: parsed.values.get('include') ?? [],
+      exclude: parsed.values.get('exclude') ?? [],
+    },
     warnings: parsed.warnings,
   };
 }
@@ -3347,7 +3369,7 @@ function getCommandReadableInputPaths(command: string, args: string[]): string[]
     return parseGrepArgs(args).paths;
   }
   if (command === 'rg') {
-    return [parseRgArgs(args).path];
+    return parseRgArgs(args).paths;
   }
   if (command === 'sed') {
     const parsed = parseCliFlags(args, {
@@ -3574,17 +3596,10 @@ function depthForPath(path: string): number {
   return path.split('/').filter(Boolean).length;
 }
 
-function collectQueryColumns(rows: Array<Record<string, unknown>>): string[] {
-  const columns = new Set<string>();
-  rows.forEach((row) => Object.keys(row).forEach((column) => columns.add(column)));
-  return [...columns];
-}
-
-function formatSqlRows(rows: Array<Record<string, unknown>>, emptyMessage: string): string {
-  const columns = collectQueryColumns(rows);
-  return columns.length === 0
+function formatSqlRows(result: { columns: string[]; rows: unknown[][] }, emptyMessage: string): string {
+  return result.columns.length === 0 || result.rows.length === 0
     ? emptyMessage
-    : formatQueryResultTable(columns, rows.map((row) => columns.map((column) => stringifyCliSqlValue(row[column]))));
+    : formatQueryResultTable(result.columns, result.rows.map((row) => row.map((value) => stringifyCliSqlValue(value))));
 }
 
 function stringifyCliSqlValue(value: unknown): string {
@@ -3934,6 +3949,36 @@ export function tokenizeCommand(input: string): string[] {
   return tokens;
 }
 
+interface HvyFileGlobs {
+  include: string[];
+  exclude: string[];
+}
+
+/**
+ * Builds a file filter from ripgrep-style globs: a glob without `/` matches the file name, a glob with `/`
+ * matches the end of the path, `*` stays within one path segment and `**` crosses segments.
+ * A file passes when it matches any include glob (or there are none) and no exclude glob.
+ */
+function createFileGlobFilter(globs: HvyFileGlobs): (path: string) => boolean {
+  const toMatcher = (glob: string) => {
+    const matchesPath = glob.includes('/');
+    const regex = fileGlobToRegExp(glob.replace(/^\/+/, ''), matchesPath);
+    return (path: string) => regex.test(matchesPath ? path : path.split('/').pop() ?? '');
+  };
+  const includes = globs.include.map(toMatcher);
+  const excludes = globs.exclude.map(toMatcher);
+  return (path) => (includes.length === 0 || includes.some((matches) => matches(path)))
+    && !excludes.some((matches) => matches(path));
+}
+
+function fileGlobToRegExp(glob: string, matchesPathSuffix: boolean): RegExp {
+  const body = glob
+    .split('**')
+    .map((part) => part.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]'))
+    .join('.*');
+  return new RegExp(`${matchesPathSuffix ? '(?:^|/)' : '^'}${body}$`);
+}
+
 function globToRegExp(glob: string): RegExp {
   const escaped = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
   return new RegExp(`^${escaped}$`);
@@ -3953,14 +3998,14 @@ function helpFor(topic = ''): string {
     '': 'Commands: cd, pwd, ls, cat, head, tail, nl, find, rg, grep, sort, uniq, wc, tr, xargs, cp, mv, rm, printf, echo, sed, true, hvy. Ask: ask QUESTION. Finish: done MESSAGE_TO_USER. Use man <command> for details.',
     cd: formatCommandHelp('cd PATH', 'Change the current virtual directory.'),
     pwd: formatCommandHelp('pwd', 'Print the current virtual directory.'),
-    ls: formatCommandHelp('ls [PATH]', 'List files and directories. Files are marked [w] writable or [ro] read-only; stable entries include pipe-delimited descriptions.'),
+    ls: formatCommandHelp('ls [-R] [PATH...]', 'List files and directories; several paths each get a PATH: header. Files are marked [w] writable or [ro] read-only; stable entries include pipe-delimited descriptions.'),
     cat: formatCommandHelp('cat FILE...', 'Print file contents.'),
     head: formatCommandHelp('head [-n COUNT] FILE', 'Print the first lines of a file. COUNT maxes at 100.'),
     tail: formatCommandHelp('tail [-n COUNT] FILE', 'Print the last lines of a file. COUNT maxes at 100.'),
     nl: formatCommandHelp('nl [-ba] FILE', 'Print file contents with line numbers. Common numbering flags such as -ba are accepted.'),
     find: formatCommandHelp('find [PATH] [-name GLOB] [-type f|d] [-maxdepth N] [-print] [-exec COMMAND {} +]', 'List up to 100 virtual paths below PATH, or run a supported command against matches with -exec.'),
-    rg: formatCommandHelp('rg [-i] [-n] [-l] [--include GLOB] PATTERN [PATH]', 'Search readable virtual files. Line numbers are shown by default; -l prints matching file paths.'),
-    grep: formatCommandHelp('grep [-R] [-I] [-i] [-v] [-l] PATTERN [FILE|DIR...]', 'Filter text by pattern, or search the provided files/directories.'),
+    rg: formatCommandHelp('rg [-i] [-n] [-l] [-g GLOB] [--include GLOB] PATTERN [PATH...]', 'Search readable virtual files. Line numbers are shown by default; -l prints matching file paths. -g/--glob filters files like ripgrep: a glob without / matches the file name, a glob with / matches the path, and a leading ! excludes.'),
+    grep: formatCommandHelp('grep [-R] [-I] [-i] [-v] [-l] [--include GLOB] [--exclude GLOB] PATTERN [FILE|DIR...]', 'Filter text by pattern, or search the provided files/directories. --include/--exclude filter searched files by glob.'),
     sort: formatCommandHelp('sort [FILE...]', 'Sort lines.'),
     uniq: formatCommandHelp('uniq [FILE...]', 'Remove adjacent duplicate lines.'),
     wc: formatCommandHelp('wc -l [FILE...]', 'Count lines.'),

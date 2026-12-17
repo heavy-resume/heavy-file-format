@@ -51,6 +51,42 @@ test('expected result: MCP CLI runner loads SQL.js for schema inspection and lin
   expect(expectedResult.results[2]?.output).toBe('No lint issues.');
 });
 
+test('expected result: MCP CLI runner persists and reads back SQLite database attachments across calls without losing other tail attachments', async () => {
+  // BEFORE
+  const temporaryDirectory = await mkdtemp(join(tmpdir(), 'hvy-mcp-db-persist-test-'));
+  const filePath = join(temporaryDirectory, 'fake-db.hvy');
+  await writeFile(filePath, Buffer.concat([
+    Buffer.from('---\nhvy_version: 0.1\n---\n\n<!--hvy:tail {"id":"fake-attachment","mime":"application/octet-stream","length":4}-->\n--HVY-TAIL--\n'),
+    Buffer.from([1, 254, 10, 127]),
+  ]));
+
+  // TOOL CALL
+  const writeResult = await runHvyCliOnFile({
+    filePath,
+    commands: [
+      'hvy plugin db-table exec "CREATE TABLE fake_widgets (id INTEGER PRIMARY KEY, label TEXT)"',
+      'hvy plugin db-table exec "INSERT INTO fake_widgets (label) VALUES (\'Sprocket\')"',
+    ],
+  });
+  const expectedResult = await runHvyCliOnFile({
+    filePath,
+    commands: [
+      'hvy plugin db-table tables',
+      'hvy plugin db-table schema fake_widgets',
+      'hvy plugin db-table query "SELECT id, label FROM fake_widgets"',
+    ],
+  });
+
+  // AFTER
+  expect(writeResult.mutated).toBe(true);
+  expect(expectedResult.results[0]?.output).toContain('fake_widgets');
+  expect(expectedResult.results[1]?.output).toContain('cid | name | type | notnull | dflt_value | pk');
+  expect(expectedResult.results[1]?.output).not.toContain('0 | 1 |');
+  expect(expectedResult.results[2]?.output).toContain('id | label\n--- | ---\n1 | Sprocket');
+  expect(expectedResult.results[2]?.output).not.toContain('0 | 1 |');
+  expect((await readFile(filePath)).includes(Buffer.from([1, 254, 10, 127]))).toBe(true);
+});
+
 test('expected result: MCP runner walks and persists searchable embeddings for anonymous components', async () => {
   const temporaryDirectory = await mkdtemp(join(tmpdir(), 'hvy-mcp-agent-tools-test-'));
   const filePath = join(temporaryDirectory, 'document.hvy');

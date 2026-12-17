@@ -36,7 +36,7 @@ const entry = `
   import { readFileSync } from 'node:fs';
   import { extname } from 'node:path';
   import { createHvyCliSession, executeHvyCliCommand } from './src/cli-core/commands.ts';
-  import { deserializeDocument } from './src/serialization.ts';
+  import { deserializeDocumentBytes } from './src/serialization.ts';
 
   async function main() {
     const filePath = ${JSON.stringify(fileArg)};
@@ -45,7 +45,7 @@ const entry = `
     if (!['.hvy', '.thvy', '.md', '.markdown'].includes(extension)) {
       throw new Error('Expected .hvy, .thvy, .md, or .markdown input.');
     }
-    const document = deserializeDocument(readFileSync(filePath, 'utf8'), extension === '.markdown' ? '.md' : extension);
+    const document = deserializeDocumentBytes(readFileSync(filePath), extension === '.markdown' ? '.md' : extension);
     const session = createHvyCliSession();
 
     for (const command of commands) {

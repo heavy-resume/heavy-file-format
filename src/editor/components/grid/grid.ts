@@ -63,7 +63,7 @@ export const renderGridEditor: ComponentEditorRenderer = (sectionKey, block, hel
     targetGridItemId: block.schema.gridItems[0]?.id,
   });
   const placementMode = firstPlacementTarget.length > 0;
-  const showRowInsertGutters = !locked && !placementMode && !state.mobileAdjustmentMode && block.schema.gridItems.length > 0;
+  const showRowInsertGutters = !locked && !placementMode && state.editorMode !== 'mobile-adjustment' && block.schema.gridItems.length > 0;
   const layoutClasses = [
     'grid-fields',
     showRowInsertGutters ? 'has-row-insert-gutters' : '',

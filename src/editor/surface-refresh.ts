@@ -143,14 +143,15 @@ function preservePreparedBlockImages(target: HTMLElement, replacement: HTMLEleme
     preparedImagesByFilename.set(filename, [...(preparedImagesByFilename.get(filename) ?? []), image]);
   });
   replacement.querySelectorAll<HTMLImageElement>('img[data-image-filename]').forEach((nextImage) => {
-    if (nextImage.getAttribute('src')) {
-      return;
-    }
     const filename = nextImage.dataset.imageFilename ?? '';
-    const preparedImage = preparedImagesByFilename.get(filename)?.shift();
-    if (!preparedImage) {
+    const preparedImages = preparedImagesByFilename.get(filename);
+    const preparedImage = preparedImages?.[0];
+    const nextSrc = nextImage.getAttribute('src');
+    // A rerender may already carry the loaded URL; only a different URL means new image content.
+    if (!preparedImage || (nextSrc && nextSrc !== preparedImage.getAttribute('src'))) {
       return;
     }
+    preparedImages.shift();
     Array.from(preparedImage.attributes).forEach((attribute) => {
       if (attribute.name !== 'src') {
         preparedImage.removeAttribute(attribute.name);

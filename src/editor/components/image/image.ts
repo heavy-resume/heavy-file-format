@@ -35,6 +35,10 @@ export interface ImageAttachmentResolutionContext {
 let documentBlobUrlCache = new WeakMap<AttachmentStore, Map<string, { url: string; bytes: Uint8Array }>>();
 let hostImageUrlCache = new WeakMap<HvyAttachmentHostAdapter, Map<string, HostImageUrlResolution>>();
 const managedBlobUrls = new Set<string>();
+// URLs this page has finished loading. A rerendered <img> using one of these URLs
+// is sized synchronously from the browser's image cache, so it can skip lazy
+// hydration and keep its height instead of collapsing to 0px until it reloads.
+const loadedImageUrls = new Set<string>();
 let imageUrlCacheVersion = 0;
 const lazyImageHydrationObservers = new WeakMap<ParentNode, IntersectionObserver[]>();
 const imageAttachmentPickerStates = new WeakMap<HTMLElement, { expanded: boolean; observer: ResizeObserver | null }>();
@@ -119,6 +123,7 @@ function getDocumentImageBlobUrl(document: VisualDocument, filename: string): st
   if (cached) {
     URL.revokeObjectURL(cached.url);
     managedBlobUrls.delete(cached.url);
+    loadedImageUrls.delete(cached.url);
   }
   const mediaType = typeof attachment.meta.mediaType === 'string' ? attachment.meta.mediaType : 'application/octet-stream';
   const blob = new Blob([Uint8Array.from(attachment.bytes)], { type: mediaType });
@@ -126,6 +131,22 @@ function getDocumentImageBlobUrl(document: VisualDocument, filename: string): st
   managedBlobUrls.add(url);
   cache.set(filename, { url, bytes: attachment.bytes });
   return url;
+}
+
+function getLoadedImageUrl(filename: string): string | null {
+  const host = state.attachmentHost;
+  const hostCached = host ? hostImageUrlCache.get(host)?.get(getImageAttachmentId(filename)) : undefined;
+  const url = hostCached?.status === 'resolved' ? hostCached.url : peekDocumentImageBlobUrl(state.document, filename);
+  return url && loadedImageUrls.has(url) ? url : null;
+}
+
+function peekDocumentImageBlobUrl(document: VisualDocument, filename: string): string | null {
+  const attachment = getImageAttachment(document, filename);
+  if (!attachment) {
+    return null;
+  }
+  const cached = documentBlobUrlCache.get(ensureDocumentAttachmentStore(document))?.get(filename);
+  return cached && cached.bytes === attachment.bytes ? cached.url : null;
 }
 
 function getHostImageUrl(
@@ -241,8 +262,9 @@ export function renderImageElement(options: {
   lazy?: boolean;
   lazyCarousel?: boolean;
 }): string | null {
-  const shouldDeferSrc = (options.lazy ?? true) || options.lazyCarousel;
-  const url = shouldDeferSrc ? null : getImageBlobUrl(options.filename);
+  const url = options.lazyCarousel
+    ? null
+    : (options.lazy ?? true) ? getLoadedImageUrl(options.filename) : getImageBlobUrl(options.filename);
   if (!url && !hasImageAttachmentSource(options.filename)) {
     return null;
   }
@@ -267,6 +289,7 @@ export function clearImageBlobUrlCache(): void {
     URL.revokeObjectURL(url);
   }
   managedBlobUrls.clear();
+  loadedImageUrls.clear();
   documentBlobUrlCache = new WeakMap();
   hostImageUrlCache = new WeakMap();
 }
@@ -374,6 +397,8 @@ function observeHydratedImageLoad(
   }
   image.dataset.hvyLazyImageLoadObserved = 'true';
   image.addEventListener('load', () => {
+    const loadedUrl = image.getAttribute('src');
+    if (loadedUrl) loadedImageUrls.add(loadedUrl);
     preserveLoadedImageIntrinsicDimensions(image, filename, context.document);
     logPerfTrace('image-lazy-hydration:load', {
       filename,

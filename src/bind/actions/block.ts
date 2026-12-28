@@ -1,5 +1,5 @@
-import { state, getRenderApp, getRefreshReaderPanels } from '../../state';
-import { blockContainsBlockId, findBlockByIds, resolveBlockContext, setActiveEditorBlock, clearActiveEditorBlock, markActiveEditorBlockAsNew, moveBlockByOffset, removeBlockFromList, findBlockInList } from '../../block-ops';
+import { state, getRenderApp } from '../../state';
+import { blockContainsBlockId, findBlockByIds, resolveBlockContext, setActiveEditorBlock, clearActiveEditorBlock, markActiveEditorBlockAsNew, moveBlockByOffset, removeBlockFromList, findBlockInList, refreshReaderPanelsOutsideActiveEditor } from '../../block-ops';
 import { syncSortValuesForDocument } from '../../sort-values';
 import { findBlockContainerById, findBlockContainerInList, findSectionByKey, insertBlockAtSectionInsertionBoundary, removeBlockFromSectionRenderSequence } from '../../section-ops';
 import { cloneReusableBlock, createEmptyBlock, coerceAlign, getReusableTemplateByName } from '../../document-factory';
@@ -229,7 +229,7 @@ const setBlockAlign: ActionHandler = ({ app, actionButton, sectionKey, blockId }
   }
   if (richField !== 'caption-rich' || block.schema.kind === 'image') {
     syncReusableTemplateForBlock(sectionKey, block.id);
-    if (richField !== 'caption-rich') getRefreshReaderPanels()();
+    if (richField !== 'caption-rich') refreshReaderPanelsOutsideActiveEditor(actionButton);
   }
   const selector = `[data-section-key="${sectionKey}"][data-block-id="${block.id}"][data-field="${richField}"]`;
   const editable = app.querySelector<HTMLElement>(selector);
